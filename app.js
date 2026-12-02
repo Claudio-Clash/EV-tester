@@ -1,0 +1,2040 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+
+const PITCH = 8;
+const BEAM_THICKNESS = 7.8;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#f1f3f7');
+const savedTheme = localStorage.getItem('benchcad-theme');
+document.documentElement.dataset.theme = savedTheme === 'dark' ? 'dark' : 'light';
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100000);
+camera.position.set(145, 130, 180);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+renderer.domElement.setAttribute('aria-label', 'Interactive 3D assembly viewport');
+document.querySelector('#viewport').prepend(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.target.set(0, 0, 0);
+controls.minDistance = 10;
+controls.maxDistance = 10000;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x929bb0, 2.1));
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+keyLight.position.set(120, 180, 130);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0xffffff, 1.2);
+fillLight.position.set(-100, 80, -110);
+scene.add(fillLight);
+
+let grid = new THREE.GridHelper(400, 40, 0xc3cad6, 0xe0e4eb);
+grid.position.y = -0.5;
+scene.add(grid);
+const axisX = new THREE.AxesHelper(55);
+axisX.material.transparent = true;
+axisX.material.opacity = 0.36;
+scene.add(axisX);
+
+const assembly = new THREE.Group();
+assembly.name = 'assembly';
+scene.add(assembly);
+const jointOverlay = new THREE.Group();
+scene.add(jointOverlay);
+const connectorOverlay = new THREE.Group();
+scene.add(connectorOverlay);
+const measureOverlay = new THREE.Group();
+scene.add(measureOverlay);
+const transformControls = new TransformControls(camera, renderer.domElement);
+const transformHelper = transformControls.getHelper();
+scene.add(transformHelper);
+transformControls.addEventListener('dragging-changed', (event) => {
+  controls.enabled = !event.value;
+  lastValidTransform = event.value && selectedPart ? captureTransform(selectedPart) : null;
+  collisionToastShown = false;
+});
+transformControls.addEventListener('objectChange', () => {
+  const proposedTransform = selectedPart ? captureTransform(selectedPart) : null;
+  if (selectedPart && !clippingAllowed && transformPathHasCollision(selectedPart, lastValidTransform, proposedTransform)) {
+    restoreTransform(selectedPart, lastValidTransform);
+    if (!collisionToastShown) {
+      showToast('Move blocked: parts cannot overlap while Allow clipping is off.');
+      collisionToastShown = true;
+    }
+  } else if (selectedPart) {
+    lastValidTransform = proposedTransform;
+  }
+  updatePartUI();
+  refreshJointMarkers();
+  refreshMateMarkers();
+  refreshSelectionOutline();
+});
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const parts = [];
+const joints = [];
+let selectedPart = null;
+const selectedParts = new Set();
+let activeTool = 'select';
+let measurePoints = [];
+let hoveredMateConnector = null;
+let objectClipboard = null;
+const savedSnapStep = Number(localStorage.getItem('benchcad-grid-snap-step'));
+let gridSnapStep = Number.isFinite(savedSnapStep) && savedSnapStep >= 0.1 && savedSnapStep <= 1000 ? savedSnapStep : 8;
+let gridSnapEnabled = localStorage.getItem('benchcad-grid-snap-enabled') === 'true';
+let clippingAllowed = localStorage.getItem('benchcad-allow-clipping') === 'true';
+const allowClippingToggle = document.querySelector('#allow-clipping-toggle');
+allowClippingToggle.checked = clippingAllowed;
+const selectionOverlay = new THREE.Group();
+scene.add(selectionOverlay);
+let toastTimer;
+let lastValidTransform = null;
+let collisionToastShown = false;
+
+function applyViewportTheme(theme) {
+  const dark = theme === 'dark';
+  scene.background = new THREE.Color(dark ? '#171f2b' : '#f1f3f7');
+  grid.geometry.dispose();
+  (Array.isArray(grid.material) ? grid.material : [grid.material]).forEach((material) => material.dispose());
+  scene.remove(grid);
+  grid = new THREE.GridHelper(400, 40, dark ? 0x4a5669 : 0xc3cad6, dark ? 0x2d3747 : 0xe0e4eb);
+  grid.position.y = -0.5;
+  grid.visible = true;
+  scene.add(grid);
+  document.querySelector('#theme-toggle').textContent = dark ? '☼' : '☾';
+  document.querySelector('#theme-toggle').title = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  document.querySelector('#theme-toggle').setAttribute('aria-label', document.querySelector('#theme-toggle').title);
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#0c111a' : '#111827';
+}
+applyViewportTheme(document.documentElement.dataset.theme);
+document.querySelector('#theme-toggle').addEventListener('click', () => {
+  const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = nextTheme;
+  localStorage.setItem('benchcad-theme', nextTheme);
+  applyViewportTheme(nextTheme);
+});
+
+const catalog = [
+  { id: 'beam-5', name: 'Beam 5L', category: 'structure', meta: '5 holes · 40 × 8 × 7.8 mm', holes: 5, color: '#596cdb', dimensions: [40, 8, 7.8], icon: 'beam' },
+  { id: 'beam-7', name: 'Beam 7L', category: 'structure', meta: '7 holes · 56 × 8 × 7.8 mm', holes: 7, color: '#5267d2', dimensions: [56, 8, 7.8], icon: 'beam' },
+  { id: 'beam-11', name: 'Beam 11L', category: 'structure', meta: '11 holes · 88 × 8 × 7.8 mm', holes: 11, color: '#6478df', dimensions: [88, 8, 7.8], icon: 'beam' },
+  { id: 'beam-l', name: 'L-liftarm 3 × 5', category: 'structure', meta: '5 × 3 holes · 40 mm grid', holes: 7, color: '#7283d8', dimensions: [40, 24, 7.8], icon: 'angle' },
+  { id: 'pin', name: 'Friction pin', category: 'structure', meta: 'Cross pin · 16 mm long', color: '#343a46', dimensions: [4.8, 4.8, 16], icon: 'pin' },
+  { id: 'axle-5', name: 'Axle 5L', category: 'motion', meta: 'Cross axle · 40 mm long', color: '#4b5360', dimensions: [4.8, 4.8, 40], icon: 'axle' },
+  { id: 'gear-24', name: 'Gear 24T', category: 'motion', meta: '24 teeth · Ø 20 mm nominal', teeth: 24, color: '#e8a34c', dimensions: [20, 20, 6], icon: 'gear' },
+  { id: 'motor', name: 'Angular motor', category: 'electronics', meta: 'Simplified envelope · 40 × 36 × 25 mm', color: '#303742', dimensions: [40, 36, 25], icon: 'motor' },
+  { id: 'hub', name: 'Technic hub', category: 'electronics', meta: 'Simplified envelope · 56 × 40 × 16.5 mm', color: '#252c36', dimensions: [56, 40, 16.5], icon: 'hub' },
+];
+
+function svgPreview(item) {
+  const c = item.color;
+  const hole = '<circle cx="{x}" cy="30" r="3.1" fill="#edf0f7" stroke="{c}" stroke-width="2"/>';
+  if (item.icon === 'beam') {
+    const span = item.holes > 7 ? 78 : item.holes === 7 ? 60 : 46;
+    const count = Math.min(item.holes, 11);
+    const dots = Array.from({ length: count }, (_, i) => hole.replace('{x}', String(46 - span / 2 + i * span / (count - 1 || 1))).replaceAll('{c}', c)).join('');
+    return `<svg viewBox="0 0 92 62" aria-hidden="true"><rect x="${46 - span / 2 - 4}" y="22" width="${span + 8}" height="16" rx="8" fill="${c}"/>${dots}</svg>`;
+  }
+  if (item.icon === 'angle') return `<svg viewBox="0 0 92 62" aria-hidden="true"><path d="M25 14h12v27h37v12H25z" fill="${c}" rx="5"/>${[0,1,2].map((n)=>hole.replace('{x}',String(31+n*8)).replaceAll('{c}',c)).join('')}${[0,1,2].map((n)=>`<circle cx="45" cy="${27+n*8}" r="3" fill="#edf0f7" stroke="${c}" stroke-width="2"/>`).join('')}</svg>`;
+  if (item.icon === 'pin') return `<svg viewBox="0 0 92 62" aria-hidden="true"><rect x="26" y="25" width="40" height="12" rx="5" fill="${c}"/><rect x="41" y="20" width="8" height="22" rx="2" fill="#515966"/><path d="M30 25v12m33-12v12" stroke="#828b98" stroke-width="1"/></svg>`;
+  if (item.icon === 'axle') return `<svg viewBox="0 0 92 62" aria-hidden="true"><rect x="19" y="27" width="54" height="8" rx="3" fill="${c}"/><path d="M24 24h7v14h-7zm37 0h7v14h-7z" fill="#77818f"/></svg>`;
+  if (item.icon === 'gear') return `<svg viewBox="0 0 92 62" aria-hidden="true"><circle cx="46" cy="31" r="20" fill="${c}"/><circle cx="46" cy="31" r="8" fill="#edf0f7"/><circle cx="46" cy="31" r="3" fill="${c}"/><circle cx="46" cy="16" r="2" fill="#f3bd76"/><circle cx="59" cy="24" r="2" fill="#f3bd76"/><circle cx="59" cy="39" r="2" fill="#f3bd76"/><circle cx="46" cy="46" r="2" fill="#f3bd76"/><circle cx="33" cy="39" r="2" fill="#f3bd76"/><circle cx="33" cy="24" r="2" fill="#f3bd76"/></svg>`;
+  if (item.icon === 'hub') return `<svg viewBox="0 0 92 62" aria-hidden="true"><path d="M22 22l8-5h35l8 5v23l-8 5H30l-8-5z" fill="${c}"/><rect x="29" y="25" width="8" height="14" rx="2" fill="#657181"/><rect x="43" y="25" width="8" height="14" rx="2" fill="#657181"/><rect x="57" y="25" width="8" height="14" rx="2" fill="#657181"/><circle cx="68" cy="21" r="2" fill="#60c99d"/></svg>`;
+  return `<svg viewBox="0 0 92 62" aria-hidden="true"><path d="M28 21h29l8 7v17H28z" fill="${c}"/><circle cx="57" cy="33" r="7" fill="#657181"/><circle cx="57" cy="33" r="3" fill="#bec6d1"/><path d="M34 25h13v9H34z" fill="#667281"/></svg>`;
+}
+
+const partsList = document.querySelector('#parts-list');
+let categoryFilter = 'all';
+function renderLibrary() {
+  const term = document.querySelector('#part-search').value.trim().toLowerCase();
+  const shown = catalog.filter((item) => (categoryFilter === 'all' || item.category === categoryFilter) && `${item.name} ${item.meta}`.toLowerCase().includes(term));
+  document.querySelector('#library-count').textContent = String(shown.length).padStart(2, '0');
+  partsList.innerHTML = shown.length ? shown.map((item) => `<button class="part-card" data-part-id="${item.id}" title="Add ${item.name}"><span class="part-preview">${svgPreview(item)}</span><strong>${item.name}</strong><small>${item.meta.split(' · ')[0]}</small></button>`).join('') : '<div class="no-results">No matching parts. Try a different search.</div>';
+}
+renderLibrary();
+document.querySelector('#part-search').addEventListener('input', renderLibrary);
+document.querySelectorAll('.category-tab').forEach((tab) => tab.addEventListener('click', () => {
+  document.querySelector('.category-tab.active').classList.remove('active');
+  tab.classList.add('active');
+  document.querySelectorAll('.category-tab').forEach((entry) => entry.setAttribute('aria-selected', String(entry === tab)));
+  categoryFilter = tab.dataset.category;
+  renderLibrary();
+}));
+partsList.addEventListener('click', (event) => {
+  const card = event.target.closest('[data-part-id]');
+  if (!card) return;
+  const item = catalog.find((part) => part.id === card.dataset.partId);
+  if (item) addCatalogPart(item);
+});
+
+function makeMaterial(color, options = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.04, ...options });
+}
+
+function shapeExtrusion(shape, depth, material) {
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 18 });
+  geometry.translate(0, 0, -depth / 2);
+  return new THREE.Mesh(geometry, material);
+}
+
+function makeBeamGeometry(holes, material) {
+  const length = (holes - 1) * PITCH + 8;
+  const radius = 4;
+  const shape = new THREE.Shape();
+  shape.moveTo(-length / 2 + radius, -4);
+  shape.lineTo(length / 2 - radius, -4);
+  shape.absarc(length / 2 - radius, 0, radius, -Math.PI / 2, Math.PI / 2, false);
+  shape.lineTo(-length / 2 + radius, 4);
+  shape.absarc(-length / 2 + radius, 0, radius, Math.PI / 2, Math.PI * 1.5, false);
+  for (let i = 0; i < holes; i += 1) {
+    const hole = new THREE.Path();
+    hole.absellipse((i - (holes - 1) / 2) * PITCH, 0, 2.4, 2.4, 0, Math.PI * 2, true, 0);
+    shape.holes.push(hole);
+  }
+  return shapeExtrusion(shape, BEAM_THICKNESS, material);
+}
+
+function makeLBeam(material) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-20, -4); shape.lineTo(20, -4); shape.lineTo(20, 4); shape.lineTo(-12, 4);
+  shape.lineTo(-12, 20); shape.lineTo(-20, 20); shape.closePath();
+  const locations = [[-16,0],[-8,0],[0,0],[8,0],[16,0],[-16,8],[-16,16]];
+  locations.forEach(([x, y]) => {
+    const hole = new THREE.Path();
+    hole.absellipse(x, y, 2.4, 2.4, 0, Math.PI * 2, true, 0);
+    shape.holes.push(hole);
+  });
+  const mesh = shapeExtrusion(shape, BEAM_THICKNESS, material);
+  return { mesh, anchors: locations.map(([x,y]) => ({ position: new THREE.Vector3(x,y,0), axis: new THREE.Vector3(0,0,1), label: `Hole ${locations.findIndex(([hx,hy]) => hx === x && hy === y) + 1}` })) };
+}
+
+function makePin(color, length = 16) {
+  const group = new THREE.Group();
+  const material = makeMaterial(color);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.35, length, 20), material);
+  shaft.rotation.x = Math.PI / 2;
+  group.add(shaft);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 2.2, 20), makeMaterial('#515966'));
+  collar.rotation.x = Math.PI / 2;
+  group.add(collar);
+  return group;
+}
+
+function makeAxle(length, color) {
+  const group = new THREE.Group();
+  const material = makeMaterial(color, { metalness: 0.16, roughness: 0.48 });
+  const cross = new THREE.Shape();
+  const arm = 1.15;
+  const half = 2.4;
+  cross.moveTo(-arm, -half); cross.lineTo(arm, -half); cross.lineTo(arm, -arm);
+  cross.lineTo(half, -arm); cross.lineTo(half, arm); cross.lineTo(arm, arm);
+  cross.lineTo(arm, half); cross.lineTo(-arm, half); cross.lineTo(-arm, arm);
+  cross.lineTo(-half, arm); cross.lineTo(-half, -arm); cross.lineTo(-arm, -arm); cross.closePath();
+  group.add(shapeExtrusion(cross, length, material));
+  return group;
+}
+
+function makeGear(item) {
+  const shape = new THREE.Shape();
+  const count = item.teeth;
+  const radii = [9.0, 10.1, 10.1, 9.0];
+  for (let i = 0; i < count; i += 1) {
+    for (let j = 0; j < 4; j += 1) {
+      const angle = 2 * Math.PI * (i + j / 4) / count;
+      const radius = radii[j];
+      const x = Math.cos(angle) * radius;
+      const y = Math.sin(angle) * radius;
+      if (i === 0 && j === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+  }
+  shape.closePath();
+  const hole = new THREE.Path();
+  hole.absellipse(0, 0, 2.4, 2.4, 0, 2 * Math.PI, true, 0);
+  shape.holes.push(hole);
+  const mesh = shapeExtrusion(shape, 6, makeMaterial(item.color, { metalness: 0.08 }));
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 2, 24), makeMaterial('#efb263'));
+  hub.rotation.x = Math.PI / 2;
+  mesh.add(hub);
+  return mesh;
+}
+
+function addPort(group, position, axis, material, radius = 4.6) {
+  const socket = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 2.4, 28), material);
+  socket.position.copy(position);
+  socket.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), axis.clone().normalize());
+  group.add(socket);
+  const center = position.clone().add(axis.clone().normalize().multiplyScalar(1.25));
+  const inner = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 0.5, 20), makeMaterial('#171d26'));
+  inner.position.copy(center);
+  inner.quaternion.copy(socket.quaternion);
+  group.add(inner);
+}
+
+function makeHub(item) {
+  const group = new THREE.Group();
+  const shell = makeMaterial(item.color, { roughness: 0.72 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(56, 40, 14), shell);
+  group.add(body);
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(41, 27, 1), makeMaterial('#353e4b'));
+  panel.position.z = 7.5;
+  group.add(panel);
+  const portMaterial = makeMaterial('#687588', { metalness: 0.18 });
+  const anchors = [];
+  for (let i = 0; i < 4; i += 1) {
+    const x = -18 + i * 12;
+    addPort(group, new THREE.Vector3(x, 0, 8), new THREE.Vector3(0,0,1), portMaterial, 4.2);
+    anchors.push({ position: new THREE.Vector3(x,0,9.2), axis: new THREE.Vector3(0,0,1), label: `Port ${i + 1}` });
+  }
+  const status = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 10), makeMaterial('#48c88e', { emissive: '#23734f', emissiveIntensity: 0.4 }));
+  status.position.set(22, 14, 7.5);
+  group.add(status);
+  return { mesh: group, anchors };
+}
+
+function makeMotor(item) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(40, 36, 22), makeMaterial(item.color));
+  group.add(body);
+  const seam = new THREE.Mesh(new THREE.BoxGeometry(39, 2, 20), makeMaterial('#4b5360'));
+  seam.position.y = 5;
+  group.add(seam);
+  const output = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 3, 24), makeMaterial('#aab2bd', { metalness: 0.65, roughness: 0.35 }));
+  output.rotation.x = Math.PI / 2;
+  output.position.set(0, 0, 12);
+  group.add(output);
+  const axleHole = new THREE.Mesh(new THREE.BoxGeometry(2.3, 6, 6), makeMaterial('#303742'));
+  axleHole.position.set(0, 0, 14);
+  group.add(axleHole);
+  const anchors = [{ position: new THREE.Vector3(0,0,13.5), axis: new THREE.Vector3(0,0,1), label: 'Motor output' }];
+  for (const x of [-12, 12]) {
+    anchors.push({ position: new THREE.Vector3(x, 0, 11), axis: new THREE.Vector3(0,0,1), label: `Mount ${x < 0 ? 'L' : 'R'}` });
+  }
+  return { mesh: group, anchors };
+}
+
+function preparePart(group, data) {
+  group.userData.partId = data.id;
+  group.userData.name = data.name;
+  group.userData.kind = data.kind || 'Technic part';
+  group.userData.catalogId = data.catalogId || null;
+  group.userData.dimensions = data.dimensions || measureDimensions(group);
+  group.userData.color = data.color || '#667eea';
+  group.userData.anchors = data.anchors || [{ position: new THREE.Vector3(), axis: new THREE.Vector3(0, 0, 1), label: 'Origin' }];
+  group.userData.source = data.source || 'Technic library';
+  group.traverse((object) => {
+    if (object.isMesh) {
+      object.castShadow = true;
+      object.receiveShadow = true;
+      object.userData.partRoot = group;
+      object.material.side = THREE.DoubleSide;
+    }
+  });
+  placePartApart(group);
+  assembly.add(group);
+  parts.push(group);
+  selectPart(group);
+  updatePartUI();
+  updateJointPartSelects();
+  document.querySelector('#empty-state').classList.add('hidden');
+  return group;
+}
+
+function addCatalogPart(item) {
+  const material = makeMaterial(item.color);
+  let mesh;
+  let anchors;
+  if (item.holes && item.id !== 'beam-l') {
+    mesh = makeBeamGeometry(item.holes, material);
+    anchors = Array.from({ length: item.holes }, (_, index) => ({
+      position: new THREE.Vector3((index - (item.holes - 1) / 2) * PITCH, 0, 0),
+      axis: new THREE.Vector3(0,0,1),
+      label: `Hole ${index + 1}`,
+    }));
+  } else if (item.id === 'beam-l') {
+    ({ mesh, anchors } = makeLBeam(material));
+  } else if (item.id === 'pin') {
+    mesh = makePin(item.color);
+    anchors = [-1, 1].map((direction, i) => ({
+      position: new THREE.Vector3(0, 0, direction * BEAM_THICKNESS / 2),
+      axis: new THREE.Vector3(0,0,direction),
+      label: `Pin seat ${i + 1}`,
+    }));
+  } else if (item.id === 'axle-5') {
+    mesh = makeAxle(40, item.color);
+    anchors = [-20, 20].map((z, i) => ({ position: new THREE.Vector3(0,0,z), axis: new THREE.Vector3(0,0,Math.sign(z)), label: `Axle end ${i + 1}` }));
+  } else if (item.id === 'gear-24') {
+    mesh = makeGear(item);
+    anchors = [{ position: new THREE.Vector3(0,0,3), axis: new THREE.Vector3(0,0,1), label: 'Axle hole' }];
+  } else if (item.id === 'motor') {
+    ({ mesh, anchors } = makeMotor(item));
+  } else {
+    ({ mesh, anchors } = makeHub(item));
+  }
+  const group = new THREE.Group();
+  group.add(mesh);
+  return preparePart(group, { id: crypto.randomUUID(), name: item.name, catalogId: item.id, dimensions: item.dimensions, color: item.color, anchors, kind: item.category, source: 'Technic starter library' });
+}
+
+function measureDimensions(object) {
+  object.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(object);
+  const size = bounds.getSize(new THREE.Vector3());
+  return [size.x, size.y, size.z].map((value) => Number.isFinite(value) ? value : 0);
+}
+
+function placePartApart(group) {
+  if (!parts.length) {
+    group.position.set(0, 0, 0);
+    return;
+  }
+  group.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(group);
+  let rightmost = -Infinity;
+  for (const part of parts) {
+    part.updateMatrixWorld(true);
+    rightmost = Math.max(rightmost, new THREE.Box3().setFromObject(part).max.x);
+  }
+  let nextMinX = rightmost + 10;
+  if (gridSnapEnabled) nextMinX = Math.ceil(nextMinX / gridSnapStep) * gridSnapStep;
+  const relativeMinX = bounds.min.x - group.position.x;
+  group.position.x = nextMinX - relativeMinX;
+  if (gridSnapEnabled) {
+    group.position.x = snapValue(group.position.x);
+    while (group.position.x + relativeMinX <= rightmost + 10) group.position.x += gridSnapStep;
+  }
+  group.updateMatrixWorld(true);
+}
+
+const collisionTreeCache = new WeakMap();
+
+function getCollisionTree(geometry) {
+  const cached = collisionTreeCache.get(geometry);
+  if (cached) return cached;
+  const positions = geometry.attributes.position;
+  if (!positions || positions.count < 3) return null;
+  const index = geometry.index;
+  const available = index ? index.count : positions.count;
+  const start = geometry.drawRange.start || 0;
+  const end = Number.isFinite(geometry.drawRange.count)
+    ? Math.min(available, start + geometry.drawRange.count)
+    : available;
+  const triangles = [];
+  const edgeCounts = new Map();
+  const vertexKey = (vertexIndex) => {
+    const point = new THREE.Vector3().fromBufferAttribute(positions, vertexIndex);
+    return `${point.x.toFixed(4)},${point.y.toFixed(4)},${point.z.toFixed(4)}`;
+  };
+  const addEdge = (first, second) => {
+    const a = vertexKey(first);
+    const b = vertexKey(second);
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+    edgeCounts.set(key, (edgeCounts.get(key) || 0) + 1);
+  };
+
+  for (let offset = start; offset + 2 < end; offset += 3) {
+    const vertices = index
+      ? [index.getX(offset), index.getX(offset + 1), index.getX(offset + 2)]
+      : [offset, offset + 1, offset + 2];
+    const points = vertices.map((vertex) => new THREE.Vector3().fromBufferAttribute(positions, vertex));
+    const bounds = new THREE.Box3().setFromPoints(points);
+    triangles.push({
+      vertices,
+      bounds,
+      center: points[0].clone().add(points[1]).add(points[2]).multiplyScalar(1 / 3),
+    });
+    addEdge(vertices[0], vertices[1]);
+    addEdge(vertices[1], vertices[2]);
+    addEdge(vertices[2], vertices[0]);
+  }
+  if (!triangles.length) return null;
+
+  function buildNode(items) {
+    const bounds = new THREE.Box3();
+    items.forEach((triangle) => bounds.union(triangle.bounds));
+    if (items.length <= 10) return { bounds, triangles: items };
+    const size = bounds.getSize(new THREE.Vector3());
+    const axis = size.x >= size.y && size.x >= size.z ? 'x' : size.y >= size.z ? 'y' : 'z';
+    items.sort((a, b) => a.center[axis] - b.center[axis]);
+    const middle = Math.floor(items.length / 2);
+    return {
+      bounds,
+      left: buildNode(items.slice(0, middle)),
+      right: buildNode(items.slice(middle)),
+    };
+  }
+
+  const tree = {
+    root: buildNode(triangles),
+    watertight: edgeCounts.size > 0 && [...edgeCounts.values()].every((count) => count === 2),
+  };
+  collisionTreeCache.set(geometry, tree);
+  return tree;
+}
+
+function trianglePoints(mesh, triangle) {
+  const positions = mesh.geometry.attributes.position;
+  return triangle.vertices.map((vertex) =>
+    new THREE.Vector3().fromBufferAttribute(positions, vertex).applyMatrix4(mesh.matrixWorld));
+}
+
+function segmentCrossesTriangle(start, end, a, b, c) {
+  const direction = end.clone().sub(start);
+  const edgeOne = b.clone().sub(a);
+  const edgeTwo = c.clone().sub(a);
+  const p = direction.clone().cross(edgeTwo);
+  const determinant = edgeOne.dot(p);
+  if (Math.abs(determinant) < 1e-9) return false;
+  const inverse = 1 / determinant;
+  const fromA = start.clone().sub(a);
+  const u = fromA.dot(p) * inverse;
+  const epsilon = 1e-7;
+  if (u <= epsilon || u >= 1 - epsilon) return false;
+  const q = fromA.clone().cross(edgeOne);
+  const v = direction.dot(q) * inverse;
+  if (v <= epsilon || u + v >= 1 - epsilon) return false;
+  const t = edgeTwo.dot(q) * inverse;
+  return t > epsilon && t < 1 - epsilon;
+}
+
+function trianglesCross(first, second) {
+  for (let index = 0; index < 3; index += 1) {
+    if (segmentCrossesTriangle(first[index], first[(index + 1) % 3], ...second)) return true;
+    if (segmentCrossesTriangle(second[index], second[(index + 1) % 3], ...first)) return true;
+  }
+  return coplanarTrianglesOverlap(first, second);
+}
+
+function coplanarTrianglesOverlap(first, second) {
+  const normalA = first[1].clone().sub(first[0]).cross(first[2].clone().sub(first[0])).normalize();
+  const normalB = second[1].clone().sub(second[0]).cross(second[2].clone().sub(second[0])).normalize();
+  if (normalA.dot(normalB) < 0.99999 || Math.abs(second[0].clone().sub(first[0]).dot(normalA)) > 1e-5) return false;
+  const axis = Math.abs(normalA.x) > Math.abs(normalA.y)
+    ? (Math.abs(normalA.x) > Math.abs(normalA.z) ? 'x' : 'z')
+    : (Math.abs(normalA.y) > Math.abs(normalA.z) ? 'y' : 'z');
+  const axes = axis === 'x' ? ['y','z'] : axis === 'y' ? ['x','z'] : ['x','y'];
+  const project = (point) => [point[axes[0]], point[axes[1]]];
+  const a = first.map(project);
+  const b = second.map(project);
+  const strictlyInside = (point, triangle) => {
+    const [p0, p1, p2] = triangle;
+    const denominator = (p1[1] - p2[1]) * (p0[0] - p2[0]) + (p2[0] - p1[0]) * (p0[1] - p2[1]);
+    if (Math.abs(denominator) < 1e-12) return false;
+    const u = ((p1[1] - p2[1]) * (point[0] - p2[0]) + (p2[0] - p1[0]) * (point[1] - p2[1])) / denominator;
+    const v = ((p2[1] - p0[1]) * (point[0] - p2[0]) + (p0[0] - p2[0]) * (point[1] - p2[1])) / denominator;
+    return u > 1e-7 && v > 1e-7 && u + v < 1 - 1e-7;
+  };
+  if (a.some((point) => strictlyInside(point, b)) || b.some((point) => strictlyInside(point, a))) return true;
+  const segmentsCross = (p1, p2, q1, q2) => {
+    const cross = (u, v) => u[0] * v[1] - u[1] * v[0];
+    const r = [p2[0] - p1[0], p2[1] - p1[1]];
+    const s = [q2[0] - q1[0], q2[1] - q1[1]];
+    const denominator = cross(r, s);
+    if (Math.abs(denominator) < 1e-12) return false;
+    const delta = [q1[0] - p1[0], q1[1] - p1[1]];
+    const t = cross(delta, s) / denominator;
+    const u = cross(delta, r) / denominator;
+    return t > 1e-7 && t < 1 - 1e-7 && u > 1e-7 && u < 1 - 1e-7;
+  };
+  for (let index = 0; index < 3; index += 1) {
+    for (let otherIndex = 0; otherIndex < 3; otherIndex += 1) {
+      if (segmentsCross(a[index], a[(index + 1) % 3], b[otherIndex], b[(otherIndex + 1) % 3])) return true;
+    }
+  }
+  const centroid = (triangle) => [
+    (triangle[0][0] + triangle[1][0] + triangle[2][0]) / 3,
+    (triangle[0][1] + triangle[1][1] + triangle[2][1]) / 3,
+  ];
+  return strictlyInside(centroid(a), b) || strictlyInside(centroid(b), a);
+}
+
+function pointInsideMesh(worldPoint, mesh, tree) {
+  const localPoint = worldPoint.clone().applyMatrix4(mesh.matrixWorld.clone().invert());
+  const ray = new THREE.Ray(localPoint, new THREE.Vector3(1, 0.371, 0.217).normalize());
+  const intersections = [];
+  const positions = mesh.geometry.attributes.position;
+  function visit(node) {
+    if (!ray.intersectsBox(node.bounds)) return;
+    if (node.triangles) {
+      for (const triangle of node.triangles) {
+        const vertices = triangle.vertices.map((vertex) => new THREE.Vector3().fromBufferAttribute(positions, vertex));
+        const hit = ray.intersectTriangle(vertices[0], vertices[1], vertices[2], false, new THREE.Vector3());
+        if (hit) intersections.push(hit.distanceTo(localPoint));
+      }
+      return;
+    }
+    visit(node.left);
+    visit(node.right);
+  }
+  visit(tree.root);
+  intersections.sort((a, b) => a - b);
+  let distinctHits = 0;
+  let previous = -Infinity;
+  for (const distance of intersections) {
+    if (distance < 1e-5) return false;
+    if (distance - previous > 1e-5) {
+      distinctHits += 1;
+      previous = distance;
+    }
+  }
+  return distinctHits % 2 === 1;
+}
+
+function sampleMeshPoints(mesh, tree) {
+  let leaf = tree.root;
+  while (!leaf.triangles) leaf = leaf.left;
+  const triangle = leaf.triangles[0];
+  const vertices = trianglePoints(mesh, triangle);
+  return [...vertices, vertices[0].clone().add(vertices[1]).add(vertices[2]).multiplyScalar(1 / 3)];
+}
+
+function meshesIntersect(meshA, meshB) {
+  const treeA = getCollisionTree(meshA.geometry);
+  const treeB = getCollisionTree(meshB.geometry);
+  if (!treeA || !treeB) return false;
+  const worldBounds = (node, mesh, cache) => {
+    if (!cache.has(node)) cache.set(node, node.bounds.clone().applyMatrix4(mesh.matrixWorld));
+    return cache.get(node);
+  };
+  const boundsA = new Map();
+  const boundsB = new Map();
+
+  function visit(nodeA, nodeB) {
+    if (!worldBounds(nodeA, meshA, boundsA).intersectsBox(worldBounds(nodeB, meshB, boundsB))) return false;
+    if (nodeA.triangles && nodeB.triangles) {
+      for (const triangleA of nodeA.triangles) {
+        const pointsA = trianglePoints(meshA, triangleA);
+        const boxA = new THREE.Box3().setFromPoints(pointsA);
+        for (const triangleB of nodeB.triangles) {
+          const pointsB = trianglePoints(meshB, triangleB);
+          if (boxA.intersectsBox(new THREE.Box3().setFromPoints(pointsB)) && trianglesCross(pointsA, pointsB)) return true;
+        }
+      }
+      return false;
+    }
+    if (nodeA.triangles || (!nodeB.triangles
+      && worldBounds(nodeA, meshA, boundsA).getSize(new THREE.Vector3()).lengthSq()
+        < worldBounds(nodeB, meshB, boundsB).getSize(new THREE.Vector3()).lengthSq())) {
+      return visit(nodeA, nodeB.left) || visit(nodeA, nodeB.right);
+    }
+    return visit(nodeA.left, nodeB) || visit(nodeA.right, nodeB);
+  }
+
+  if (visit(treeA.root, treeB.root)) return true;
+  if (treeB.watertight && sampleMeshPoints(meshA, treeA).some((point) => pointInsideMesh(point, meshB, treeB))) return true;
+  return treeA.watertight && sampleMeshPoints(meshB, treeB).some((point) => pointInsideMesh(point, meshA, treeA));
+}
+
+function partsIntersect(partA, partB) {
+  partA.updateMatrixWorld(true);
+  partB.updateMatrixWorld(true);
+  const meshesA = [];
+  const meshesB = [];
+  partA.traverse((object) => { if (object.isMesh && object.geometry?.attributes.position) meshesA.push(object); });
+  partB.traverse((object) => { if (object.isMesh && object.geometry?.attributes.position) meshesB.push(object); });
+  for (const meshA of meshesA) {
+    for (const meshB of meshesB) {
+      if (meshesIntersect(meshA, meshB)) return true;
+    }
+  }
+  return false;
+}
+
+function partHasCollision(part, otherParts = parts) {
+  return otherParts.some((other) => other !== part && partsIntersect(part, other));
+}
+
+function findAnyPartCollision() {
+  for (let index = 0; index < parts.length; index += 1) {
+    if (partHasCollision(parts[index], parts.slice(index + 1))) return true;
+  }
+  return false;
+}
+
+function captureTransform(part) {
+  return { position: part.position.clone(), quaternion: part.quaternion.clone(), scale: part.scale.clone() };
+}
+
+function restoreTransform(part, transform) {
+  if (!part || !transform) return;
+  part.position.copy(transform.position);
+  part.quaternion.copy(transform.quaternion);
+  part.scale.copy(transform.scale);
+  part.updateMatrixWorld(true);
+}
+
+function transformPathHasCollision(part, start, end) {
+  if (!start) return partHasCollision(part);
+  const bounds = new THREE.Box3().setFromObject(part);
+  const size = bounds.getSize(new THREE.Vector3());
+  const dimensions = [size.x, size.y, size.z].filter((value) => value > 0.01);
+  const step = Math.max(0.5, Math.min(2, (Math.min(...dimensions) || 2) / 3));
+  const translationSteps = Math.ceil(start.position.distanceTo(end.position) / step);
+  const rotationSteps = Math.ceil(start.quaternion.angleTo(end.quaternion) / THREE.MathUtils.degToRad(5));
+  const scaleSteps = Math.ceil(Math.max(
+    Math.abs(start.scale.x - end.scale.x),
+    Math.abs(start.scale.y - end.scale.y),
+    Math.abs(start.scale.z - end.scale.z),
+  ) / 0.02);
+  const steps = Math.max(1, translationSteps, rotationSteps, scaleSteps);
+  for (let index = 1; index <= steps; index += 1) {
+    const progress = index / steps;
+    part.position.lerpVectors(start.position, end.position, progress);
+    part.quaternion.copy(start.quaternion).slerp(end.quaternion, progress);
+    part.scale.lerpVectors(start.scale, end.scale, progress);
+    part.updateMatrixWorld(true);
+    if (partHasCollision(part)) return true;
+  }
+  return false;
+}
+
+function updatePartUI() {
+  document.querySelector('#part-total').textContent = String(parts.length);
+  document.querySelector('#joint-total').textContent = String(joints.length);
+  document.querySelector('#delete-part').disabled = selectedParts.size === 0;
+  document.querySelector('#copy-selection').disabled = selectedParts.size === 0;
+  document.querySelector('#paste-selection').disabled = !objectClipboard;
+  document.querySelector('#move-tool').disabled = !selectedPart;
+  document.querySelector('#rotate-tool').disabled = !selectedPart;
+  document.querySelector('#part-name-input').disabled = !selectedPart;
+  document.querySelector('#part-color-input').disabled = !selectedPart;
+  document.querySelectorAll('.transform-input').forEach((input) => { input.disabled = !selectedPart; });
+  if (!selectedPart) {
+    document.querySelector('#selection-empty').classList.remove('hidden');
+    document.querySelector('#selection-details').classList.add('hidden');
+    document.querySelector('#selection-chip').classList.add('hidden');
+    document.querySelector('#part-name-input').value = '';
+    document.querySelector('#part-color-input').value = '#667eea';
+    document.querySelector('#part-color-value').textContent = '#667EEA';
+    for (const id of ['transform-x','transform-y','transform-z','rotation-x','rotation-y','rotation-z']) document.getElementById(id).value = '0';
+    return;
+  }
+  document.querySelector('#selection-empty').classList.add('hidden');
+  document.querySelector('#selection-details').classList.remove('hidden');
+  document.querySelector('#selection-chip').classList.remove('hidden');
+  document.querySelector('#selected-name').textContent = selectedPart.userData.name;
+  document.querySelector('#selected-type').textContent = selectedPart.userData.source;
+  document.querySelector('#part-name-input').value = selectedPart.userData.name;
+  document.querySelector('#part-color-input').value = selectedPart.userData.color;
+  document.querySelector('#part-color-value').textContent = selectedPart.userData.color.toUpperCase();
+  const [x,y,z] = selectedPart.userData.dimensions;
+  document.querySelector('#selected-dimensions').textContent = `${x.toFixed(1)} × ${y.toFixed(1)} × ${z.toFixed(1)} mm`;
+  document.querySelector('#selected-position').textContent = `${selectedPart.position.x.toFixed(1)}, ${selectedPart.position.y.toFixed(1)}, ${selectedPart.position.z.toFixed(1)} mm`;
+  document.querySelector('#selected-connectors').textContent = String(selectedPart.userData.anchors.length);
+  document.querySelector('#selected-icon').textContent = selectedPart.userData.kind === 'electronics' ? '⌁' : '▦';
+  document.querySelector('#selection-chip').textContent = selectedParts.size > 1
+    ? `${selectedPart.userData.name} + ${selectedParts.size - 1}`
+    : selectedPart.userData.name;
+  updateTransformInputs();
+}
+
+document.querySelector('#part-name-input').addEventListener('change', (event) => {
+  if (!selectedPart) return;
+  const name = event.currentTarget.value.trim();
+  if (!name) {
+    event.currentTarget.value = selectedPart.userData.name;
+    showToast('Part name cannot be empty');
+    return;
+  }
+  selectedPart.userData.name = name;
+  updatePartUI();
+  updateJointPartSelects();
+  renderJointList();
+});
+
+document.querySelector('#part-color-input').addEventListener('input', (event) => {
+  if (!selectedPart) return;
+  const color = event.currentTarget.value;
+  selectedPart.userData.color = color;
+  selectedPart.traverse((object) => {
+    if (!object.isMesh || !object.material) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      if (material.color) material.color.set(color);
+    }
+  });
+  document.querySelector('#part-color-value').textContent = color.toUpperCase();
+});
+
+function updateTransformInputs() {
+  if (!selectedPart) return;
+  for (const axis of ['x','y','z']) {
+    document.getElementById(`transform-${axis}`).value = selectedPart.position[axis].toFixed(1);
+    document.getElementById(`rotation-${axis}`).value = THREE.MathUtils.radToDeg(selectedPart.rotation[axis]).toFixed(1);
+  }
+}
+
+function applyTransformInput(event) {
+  if (!selectedPart) return;
+  const field = event.currentTarget;
+  const value = Number(field.value);
+  if (!Number.isFinite(value)) return;
+  const previousTransform = captureTransform(selectedPart);
+  if (field.id.startsWith('rotation-')) selectedPart.rotation[field.id.slice(-1)] = THREE.MathUtils.degToRad(value);
+  else selectedPart.position[field.id.slice(-1)] = gridSnapEnabled ? snapValue(value) : value;
+  selectedPart.updateMatrixWorld(true);
+  if (!clippingAllowed && partHasCollision(selectedPart)) {
+    restoreTransform(selectedPart, previousTransform);
+    showToast('Transform blocked: parts cannot overlap while Allow clipping is off.');
+  } else {
+    lastValidTransform = captureTransform(selectedPart);
+  }
+  updatePartUI();
+  refreshJointMarkers();
+  refreshMateMarkers();
+  refreshSelectionOutline();
+}
+document.querySelectorAll('.transform-input').forEach((input) => input.addEventListener('change', applyTransformInput));
+
+function syncTransformControls() {
+  if (!selectedPart || !['move','rotate'].includes(activeTool)) {
+    transformControls.detach();
+    return;
+  }
+  transformControls.setMode(activeTool === 'move' ? 'translate' : 'rotate');
+  transformControls.setTranslationSnap(gridSnapEnabled ? gridSnapStep : null);
+  transformControls.attach(selectedPart);
+}
+
+const gridSnapToggle = document.querySelector('#grid-snap-toggle');
+const gridSnapStepInput = document.querySelector('#grid-snap-step');
+gridSnapToggle.checked = gridSnapEnabled;
+gridSnapStepInput.value = String(gridSnapStep);
+gridSnapStepInput.disabled = !gridSnapEnabled;
+gridSnapToggle.addEventListener('change', () => {
+  gridSnapEnabled = gridSnapToggle.checked;
+  gridSnapStepInput.disabled = !gridSnapEnabled;
+  localStorage.setItem('benchcad-grid-snap-enabled', String(gridSnapEnabled));
+  syncTransformControls();
+  showToast(gridSnapEnabled ? `Grid snap on · ${gridSnapStep} mm` : 'Grid snap off');
+});
+gridSnapStepInput.addEventListener('change', () => {
+  const step = Number(gridSnapStepInput.value);
+  if (!Number.isFinite(step) || step < 0.1 || step > 1000) {
+    gridSnapStepInput.value = String(gridSnapStep);
+    showToast('Grid snap spacing must be between 0.1 and 1000 mm');
+    return;
+  }
+  gridSnapStep = step;
+  localStorage.setItem('benchcad-grid-snap-step', String(gridSnapStep));
+  syncTransformControls();
+  if (gridSnapEnabled) showToast(`Grid snap spacing · ${gridSnapStep} mm`);
+});
+allowClippingToggle.addEventListener('change', () => {
+  if (allowClippingToggle.checked) {
+    clippingAllowed = true;
+    localStorage.setItem('benchcad-allow-clipping', 'true');
+    showToast('Clipping allowed');
+    return;
+  }
+  if (findAnyPartCollision()) {
+    allowClippingToggle.checked = true;
+    showToast('Separate overlapping parts before disabling Allow clipping.');
+    return;
+  }
+  clippingAllowed = false;
+  localStorage.setItem('benchcad-allow-clipping', 'false');
+  showToast('Clipping prevention enabled');
+});
+
+function snapValue(value) {
+  return Math.round(value / gridSnapStep) * gridSnapStep;
+}
+
+function selectPart(group, { toggle = false } = {}) {
+  if (toggle && group) {
+    if (selectedParts.has(group)) selectedParts.delete(group);
+    else selectedParts.add(group);
+    selectedPart = selectedParts.has(group) ? group : [...selectedParts].pop() || null;
+  } else {
+    selectedParts.clear();
+    if (group) selectedParts.add(group);
+    selectedPart = group || null;
+  }
+  for (const part of parts) {
+    part.traverse((object) => {
+      if (!object.isMesh) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (!material.emissive) continue;
+        if (material.userData.originalEmissive === undefined) {
+          material.userData.originalEmissive = material.emissive.getHex();
+          material.userData.originalEmissiveIntensity = material.emissiveIntensity;
+        }
+        const selected = selectedParts.has(part);
+        material.emissive.set(selected ? '#182449' : material.userData.originalEmissive);
+        material.emissiveIntensity = selected ? 0.12 : material.userData.originalEmissiveIntensity;
+      }
+    });
+  }
+  updatePartUI();
+  updateAnchorOptions();
+  syncTransformControls();
+  rebuildSelectionOutline();
+}
+
+function rebuildSelectionOutline() {
+  clearOverlay(selectionOverlay);
+  const material = new THREE.LineBasicMaterial({
+    color: '#e5cc3d',
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  for (const part of selectedParts) {
+    part.updateMatrixWorld(true);
+    part.traverse((object) => {
+      if (!object.isMesh || !object.geometry) return;
+      const outline = new THREE.LineSegments(new THREE.EdgesGeometry(object.geometry, 20), material.clone());
+      outline.userData.sourceMesh = object;
+      outline.matrixAutoUpdate = false;
+      outline.renderOrder = 2;
+      selectionOverlay.add(outline);
+    });
+  }
+  material.dispose();
+  refreshSelectionOutline();
+}
+
+function refreshSelectionOutline() {
+  for (const part of selectedParts) part.updateMatrixWorld(true);
+  const outlineScale = new THREE.Matrix4().makeScale(1.002, 1.002, 1.002);
+  for (const outline of selectionOverlay.children) {
+    const sourceMesh = outline.userData.sourceMesh;
+    if (sourceMesh) outline.matrix.copy(sourceMesh.matrixWorld).multiply(outlineScale);
+  }
+}
+
+function clonePartSnapshot(source) {
+  const originalUserData = source.userData;
+  const originalPartRoots = [];
+  source.userData = {};
+  source.traverse((object) => {
+    if (!object.userData.partRoot) return;
+    originalPartRoots.push([object, object.userData.partRoot]);
+    delete object.userData.partRoot;
+  });
+  let copy;
+  try {
+    copy = source.clone(true);
+  } finally {
+    source.userData = originalUserData;
+    for (const [object, partRoot] of originalPartRoots) object.userData.partRoot = partRoot;
+  }
+  copy.userData = {
+    partId: crypto.randomUUID(),
+    name: source.userData.name,
+    kind: source.userData.kind,
+    catalogId: source.userData.catalogId,
+    dimensions: [...source.userData.dimensions],
+    color: source.userData.color,
+    source: source.userData.source,
+    anchors: source.userData.anchors.map((anchor) => ({
+      position: anchor.position.clone(),
+      axis: anchor.axis.clone(),
+      label: anchor.label,
+      custom: Boolean(anchor.custom),
+    })),
+  };
+  copy.traverse((object) => {
+    if (object.isMesh) {
+      object.geometry = object.geometry.clone();
+      object.material = Array.isArray(object.material)
+        ? object.material.map((material) => material.clone())
+        : object.material.clone();
+      object.userData.partRoot = copy;
+    }
+  });
+  return copy;
+}
+
+function copySelectedParts() {
+  if (!selectedParts.size) return;
+  const copied = [...selectedParts];
+  if (objectClipboard) objectClipboard.parts.forEach((entry) => disposePartResources(entry.snapshot));
+  objectClipboard = {
+    parts: copied.map((part) => ({ sourceId: part.userData.partId, snapshot: clonePartSnapshot(part) })),
+    joints: joints
+      .filter((joint) => selectedParts.has(joint.partA) && selectedParts.has(joint.partB))
+      .map((joint) => ({
+        type: joint.type,
+        partAId: joint.partA.userData.partId,
+        partBId: joint.partB.userData.partId,
+        anchorAIndex: joint.anchorAIndex,
+        anchorBIndex: joint.anchorBIndex,
+        offsets: [...joint.offsets],
+      })),
+    pasteCount: 0,
+  };
+  updatePartUI();
+  showToast(`${copied.length} ${copied.length === 1 ? 'part' : 'parts'} copied`);
+}
+
+function disposePartResources(part) {
+  part.traverse((object) => {
+    if (object.geometry) object.geometry.dispose();
+    if (object.material) (Array.isArray(object.material) ? object.material : [object.material]).forEach((material) => material.dispose());
+  });
+}
+
+function pasteParts() {
+  if (!objectClipboard) return;
+  const minimumSpacing = Math.max(16, gridSnapEnabled ? gridSnapStep * 2 : 16);
+  const spacing = gridSnapEnabled ? Math.ceil(minimumSpacing / gridSnapStep) * gridSnapStep : minimumSpacing;
+  objectClipboard.pasteCount += 1;
+  const pastedBySourceId = new Map();
+  const pastedParts = [];
+  for (const entry of objectClipboard.parts) {
+    const part = clonePartSnapshot(entry.snapshot);
+    pastedParts.push(part);
+    pastedBySourceId.set(entry.sourceId, part);
+  }
+  const clusterBounds = new THREE.Box3();
+  pastedParts.forEach((part) => {
+    part.updateMatrixWorld(true);
+    clusterBounds.union(new THREE.Box3().setFromObject(part));
+  });
+  let translation = new THREE.Vector3(spacing * objectClipboard.pasteCount, 0, 0);
+  if (!clippingAllowed && parts.length) {
+    let rightmost = -Infinity;
+    for (const part of parts) {
+      part.updateMatrixWorld(true);
+      rightmost = Math.max(rightmost, new THREE.Box3().setFromObject(part).max.x);
+    }
+    let nextMinX = rightmost + 10;
+    if (gridSnapEnabled) nextMinX = Math.ceil(nextMinX / gridSnapStep) * gridSnapStep;
+    translation.x = nextMinX - clusterBounds.min.x;
+  }
+  pastedParts.forEach((part) => part.position.add(translation));
+  if (!clippingAllowed) {
+    const checkedParts = [...parts];
+    for (const part of pastedParts) {
+      if (partHasCollision(part, checkedParts)) {
+        pastedParts.forEach(disposePartResources);
+        showToast('Paste blocked: the copied parts would overlap existing geometry.');
+        return;
+      }
+      checkedParts.push(part);
+    }
+  }
+  pastedParts.forEach((part) => {
+    assembly.add(part);
+    parts.push(part);
+  });
+  for (const sourceJoint of objectClipboard.joints) {
+    const partA = pastedBySourceId.get(sourceJoint.partAId);
+    const partB = pastedBySourceId.get(sourceJoint.partBId);
+    if (!partA || !partB) continue;
+    joints.push({
+      id: crypto.randomUUID(),
+      type: sourceJoint.type,
+      partA,
+      partB,
+      anchorAIndex: sourceJoint.anchorAIndex,
+      anchorBIndex: sourceJoint.anchorBIndex,
+      offsets: [...sourceJoint.offsets],
+      point: new THREE.Vector3(),
+    });
+  }
+  rebuildMateMarkers();
+  renderJointList();
+  updateJointPartSelects();
+  selectParts([...pastedBySourceId.values()]);
+  document.querySelector('#empty-state').classList.add('hidden');
+  showToast(`${pastedBySourceId.size} ${pastedBySourceId.size === 1 ? 'part' : 'parts'} pasted`);
+}
+
+function selectParts(partsToSelect) {
+  selectedParts.clear();
+  for (const part of partsToSelect) selectedParts.add(part);
+  selectedPart = partsToSelect[partsToSelect.length - 1] || null;
+  for (const part of parts) {
+    part.traverse((object) => {
+      if (!object.isMesh) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (!material.emissive) continue;
+        if (material.userData.originalEmissive === undefined) {
+          material.userData.originalEmissive = material.emissive.getHex();
+          material.userData.originalEmissiveIntensity = material.emissiveIntensity;
+        }
+        const selected = selectedParts.has(part);
+        material.emissive.set(selected ? '#182449' : material.userData.originalEmissive);
+        material.emissiveIntensity = selected ? 0.12 : material.userData.originalEmissiveIntensity;
+      }
+    });
+  }
+  updatePartUI();
+  updateAnchorOptions();
+  syncTransformControls();
+  rebuildSelectionOutline();
+}
+
+function updateJointPartSelects() {
+  for (const id of ['joint-part-a','joint-part-b']) {
+    const select = document.getElementById(id);
+    const previous = select.value;
+    select.innerHTML = '<option value="">Select part</option>' + parts.map((part) => `<option value="${part.userData.partId}">${escapeHtml(part.userData.name)}</option>`).join('');
+    if (parts.some((part) => part.userData.partId === previous)) select.value = previous;
+  }
+  if (parts.length >= 2) {
+    if (!document.querySelector('#joint-part-a').value) document.querySelector('#joint-part-a').value = parts[0].userData.partId;
+    if (!document.querySelector('#joint-part-b').value) document.querySelector('#joint-part-b').value = parts[1].userData.partId;
+  } else if (parts.length === 1) {
+    document.querySelector('#joint-part-a').value = parts[0].userData.partId;
+  }
+  updateAnchorOptions();
+}
+
+function getPartById(id) { return parts.find((part) => part.userData.partId === id); }
+function updateAnchorOptions() {
+  for (const [selectId, partId] of [['joint-anchor-a','joint-part-a'],['joint-anchor-b','joint-part-b']]) {
+    const select = document.getElementById(selectId);
+    const part = getPartById(document.getElementById(partId).value);
+    const old = select.value;
+    const anchors = part ? part.userData.anchors : [];
+    select.innerHTML = anchors.map((anchor, i) => `<option value="${i}">${escapeHtml(anchor.label)}</option>`).join('') || '<option value="0">Origin</option>';
+    if (anchors[Number(old)]) select.value = old;
+  }
+}
+
+function makeMateMarker(part, anchor) {
+  const marker = new THREE.Group();
+  marker.add(new THREE.AxesHelper(6));
+  const center = new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 10), makeMaterial('#ffffff', { emissive: '#506ee5', emissiveIntensity: 0.3 }));
+  marker.add(center);
+  marker.userData.ownerPart = part;
+  anchor.marker = marker;
+  connectorOverlay.add(marker);
+}
+
+function rebuildMateMarkers() {
+  clearOverlay(connectorOverlay);
+  for (const part of parts) {
+    for (const anchor of part.userData.anchors) {
+      anchor.marker = null;
+      if (anchor.custom) makeMateMarker(part, anchor);
+    }
+  }
+  refreshMateMarkers();
+}
+
+function refreshMateMarkers() {
+  const localZ = new THREE.Vector3(0,0,1);
+  for (const part of parts) {
+    part.updateMatrixWorld(true);
+    for (const anchor of part.userData.anchors) {
+      if (!anchor.marker) continue;
+      anchor.marker.position.copy(part.localToWorld(anchor.position.clone()));
+      const localFrame = new THREE.Quaternion().setFromUnitVectors(localZ, anchor.axis);
+      anchor.marker.quaternion.copy(part.quaternion).multiply(localFrame);
+    }
+  }
+}
+
+function placeMateConnector(which, hit) {
+  const part = hit.object.userData.partRoot;
+  if (!part || !hit.face) return;
+  const worldNormal = hit.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
+  const localNormal = worldNormal.applyQuaternion(part.quaternion.clone().invert()).normalize();
+  const anchor = {
+    position: part.worldToLocal(hit.point.clone()),
+    axis: localNormal,
+    label: `Mate ${part.userData.anchors.filter((entry) => entry.custom).length + 1}`,
+    custom: true,
+  };
+  part.userData.anchors.push(anchor);
+  rebuildMateMarkers();
+  chooseMateConnector(which, part, part.userData.anchors.length - 1);
+}
+
+function chooseMateConnector(which, part, anchorIndex) {
+  selectPart(part);
+  const partSelect = document.getElementById(`joint-part-${which}`);
+  partSelect.value = part.userData.partId;
+  updateAnchorOptions();
+  document.getElementById(`joint-anchor-${which}`).value = String(anchorIndex);
+  setTool('select');
+  showToast(`${part.userData.anchors[anchorIndex].label} selected on ${part.userData.name}`);
+}
+
+function addCircularMateConnector(which, candidate) {
+  const anchors = candidate.part.userData.anchors;
+  const anchor = {
+    position: candidate.localPosition.clone(),
+    axis: candidate.localAxis.clone(),
+    label: `Circle ${anchors.filter((entry) => entry.custom).length + 1}`,
+    custom: true,
+  };
+  anchors.push(anchor);
+  rebuildMateMarkers();
+  updateJointPartSelects();
+  chooseMateConnector(which, candidate.part, anchors.length - 1);
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
+}
+
+document.querySelectorAll('.part-select').forEach((select) => select.addEventListener('change', updateAnchorOptions));
+document.querySelector('#create-joint').addEventListener('click', createJoint);
+
+function createJoint() {
+  const partA = getPartById(document.querySelector('#joint-part-a').value);
+  const partB = getPartById(document.querySelector('#joint-part-b').value);
+  const feedback = document.querySelector('#joint-feedback');
+  feedback.classList.remove('hidden', 'success');
+  if (!partA || !partB) {
+    feedback.textContent = 'Add at least two parts to create a joint.';
+    return;
+  }
+  if (partA === partB) {
+    feedback.textContent = 'Choose two different parts for a joint.';
+    return;
+  }
+  let anchorAIndex = Number(document.querySelector('#joint-anchor-a').value) || 0;
+  let anchorBIndex = Number(document.querySelector('#joint-anchor-b').value) || 0;
+  const type = document.querySelector('#joint-type').value;
+  const automaticPinSeat = getAutomaticPinSeat(partA, partB, anchorAIndex, anchorBIndex, type);
+  if (automaticPinSeat?.error) {
+    feedback.textContent = automaticPinSeat.error;
+    return;
+  }
+  if (automaticPinSeat) {
+    if (automaticPinSeat.side === 'a') anchorAIndex = automaticPinSeat.index;
+    else anchorBIndex = automaticPinSeat.index;
+    document.querySelector(`#joint-anchor-${automaticPinSeat.side}`).value = String(automaticPinSeat.index);
+  }
+  const anchorA = partA.userData.anchors[anchorAIndex] || partA.userData.anchors[0];
+  const anchorB = partB.userData.anchors[anchorBIndex] || partB.userData.anchors[0];
+  const offsets = ['x','y','z'].map((axis) => Number(document.getElementById(`offset-${axis}`).value) || 0);
+  const originalTransform = captureTransform(partA);
+  const worldAxisA = anchorA.axis.clone().applyQuaternion(partA.quaternion).normalize();
+  const worldAxisB = anchorB.axis.clone().applyQuaternion(partB.quaternion).normalize();
+  const axisRelation = type === 'fixed' ? -1 : 1;
+  const align = new THREE.Quaternion().setFromUnitVectors(worldAxisA, worldAxisB.multiplyScalar(axisRelation));
+  partA.quaternion.premultiply(align);
+  partA.updateMatrixWorld(true);
+  partB.updateMatrixWorld(true);
+  const pointA = partA.localToWorld(anchorA.position.clone());
+  const pointB = partB.localToWorld(anchorB.position.clone());
+  partA.position.add(pointB.sub(pointA));
+  partA.position.add(new THREE.Vector3(...offsets).applyQuaternion(partA.quaternion));
+  partA.updateMatrixWorld(true);
+  if (!clippingAllowed && partHasCollision(partA)) {
+    restoreTransform(partA, originalTransform);
+    feedback.textContent = 'Joint blocked: moving Part A would overlap another part. Enable Allow clipping to continue.';
+    showToast('Joint blocked because it would clip parts together.');
+    return;
+  }
+  lastValidTransform = captureTransform(partA);
+  const joint = {
+    id: crypto.randomUUID(), type, partA, partB, anchorAIndex, anchorBIndex, offsets,
+    point: partA.localToWorld(anchorA.position.clone()),
+  };
+  joints.push(joint);
+  selectPart(partA);
+  renderJointList();
+  feedback.classList.add('success');
+  feedback.textContent = `${capitalize(type)} joint created with ${offsets.map((value) => value.toFixed(1)).join(', ')} mm offset.${automaticPinSeat ? ' Pin seating adjusted to prevent beam overlap.' : ''}`;
+  showToast(automaticPinSeat ? 'Beam positioned to avoid pin-side overlap' : `${capitalize(type)} joint created`);
+  updatePartUI();
+}
+
+function getAutomaticPinSeat(partA, partB, anchorAIndex, anchorBIndex, type) {
+  const isBuiltInPin = (part) => part.userData.source === 'Technic starter library' && part.userData.catalogId === 'pin';
+  const isBuiltInBeam = (part) => part.userData.source === 'Technic starter library' && part.userData.catalogId?.startsWith('beam-');
+  const pin = isBuiltInPin(partA) ? partA : isBuiltInPin(partB) ? partB : null;
+  const beam = isBuiltInBeam(partA) ? partA : isBuiltInBeam(partB) ? partB : null;
+  if (!pin || !beam) return null;
+
+  const pinSide = pin === partA ? 'a' : 'b';
+  const pinIndex = pin === partA ? anchorAIndex : anchorBIndex;
+  const beamIndex = beam === partA ? anchorAIndex : anchorBIndex;
+  const pinAnchor = pin.userData.anchors[pinIndex];
+  const beamAnchor = beam.userData.anchors[beamIndex];
+  if (!pinAnchor?.label.startsWith('Pin seat') || !beamAnchor?.label.startsWith('Hole') || beamAnchor.custom) return null;
+
+  const attachedJoints = joints.filter((joint) => {
+    let connectedBeam;
+    let pinConnectorIndex;
+    let beamConnectorIndex;
+    if (joint.partA === pin && isBuiltInBeam(joint.partB)) {
+      connectedBeam = joint.partB;
+      pinConnectorIndex = joint.anchorAIndex;
+      beamConnectorIndex = joint.anchorBIndex;
+    } else if (joint.partB === pin && isBuiltInBeam(joint.partA)) {
+      connectedBeam = joint.partA;
+      pinConnectorIndex = joint.anchorBIndex;
+      beamConnectorIndex = joint.anchorAIndex;
+    } else {
+      return false;
+    }
+    return pin.userData.anchors[pinConnectorIndex]?.label.startsWith('Pin seat')
+      && connectedBeam.userData.anchors[beamConnectorIndex]?.label.startsWith('Hole')
+      && !connectedBeam.userData.anchors[beamConnectorIndex].custom;
+  });
+  const attachedBeams = new Set(attachedJoints.map((joint) => joint.partA === pin ? joint.partB : joint.partA));
+  if (attachedBeams.has(beam)) return null;
+  if (attachedBeams.size >= 2) return { error: 'Both sides of this friction pin already have beams attached.' };
+  if (!attachedJoints.length) return null;
+
+  const previousJoint = attachedJoints[0];
+  const previousPinIndex = previousJoint.partA === pin ? previousJoint.anchorAIndex : previousJoint.anchorBIndex;
+  if (!pin.userData.anchors[previousPinIndex]?.label.startsWith('Pin seat')) return null;
+  const previousRelation = previousJoint.type === 'fixed' ? -1 : 1;
+  const currentRelation = type === 'fixed' ? -1 : 1;
+  const oppositeSeat = previousRelation === currentRelation ? 1 - previousPinIndex : previousPinIndex;
+  return { side: pinSide, index: oppositeSeat };
+}
+
+function capitalize(value) { return value.charAt(0).toUpperCase() + value.slice(1); }
+function renderJointList() {
+  const list = document.querySelector('#joints-list');
+  document.querySelector('#joint-list-count').textContent = String(joints.length);
+  list.innerHTML = joints.length ? joints.map((joint) => `<div class="joint-item"><span class="joint-item-icon">${joint.type === 'revolute' ? '⟳' : joint.type === 'slider' ? '↔' : '⌁'}</span><div class="joint-item-info"><strong>${escapeHtml(joint.partA.userData.name)} ↔ ${escapeHtml(joint.partB.userData.name)}</strong><span>${capitalize(joint.type)} · ${escapeHtml(joint.partA.userData.anchors[joint.anchorAIndex].label)} to ${escapeHtml(joint.partB.userData.anchors[joint.anchorBIndex].label)}</span><span class="joint-offset">Offset ${joint.offsets.map((value) => value.toFixed(1)).join(', ')} mm</span></div><button class="joint-remove" data-remove-joint="${joint.id}" title="Remove joint" aria-label="Remove joint">×</button></div>`).join('') : '<div class="joints-empty">No joints yet. Connect two parts to get started.</div>';
+  refreshJointMarkers();
+}
+
+function refreshJointMarkers() {
+  const activeJointIds = new Set(joints.map((joint) => joint.id));
+  for (const marker of [...jointOverlay.children]) {
+    if (activeJointIds.has(marker.userData.jointId)) continue;
+    jointOverlay.remove(marker);
+    disposeOverlayObject(marker);
+  }
+  joints.forEach((joint) => {
+    if (!joint.partA.parent || !joint.partB.parent) return;
+    joint.partA.updateMatrixWorld(true);
+    joint.point.copy(joint.partA.localToWorld(joint.partA.userData.anchors[joint.anchorAIndex].position.clone()));
+    let marker = jointOverlay.children.find((child) => child.userData.jointId === joint.id);
+    if (!marker) {
+      marker = new THREE.Mesh(new THREE.SphereGeometry(2.15, 16, 12), makeMaterial('#6179e6', { emissive: '#3549b8', emissiveIntensity: 0.22 }));
+      marker.userData.jointId = joint.id;
+      jointOverlay.add(marker);
+    }
+    marker.position.copy(joint.point);
+  });
+  document.querySelector('#joint-total').textContent = String(joints.length);
+}
+document.querySelector('#joints-list').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-remove-joint]');
+  if (!button) return;
+  const index = joints.findIndex((joint) => joint.id === button.dataset.removeJoint);
+  if (index >= 0) joints.splice(index, 1);
+  renderJointList();
+});
+
+document.querySelector('#delete-part').addEventListener('click', () => {
+  if (!selectedParts.size) return;
+  const removed = [...selectedParts];
+  const removedSet = new Set(removed);
+  const label = removed.length === 1 ? removed[0].userData.name : `${removed.length} parts`;
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    if (removedSet.has(parts[i])) parts.splice(i, 1);
+  }
+  for (let i = joints.length - 1; i >= 0; i -= 1) {
+    if (removedSet.has(joints[i].partA) || removedSet.has(joints[i].partB)) joints.splice(i, 1);
+  }
+  transformControls.detach();
+  for (const part of removed) {
+    assembly.remove(part);
+    disposePartResources(part);
+  }
+  selectPart(null);
+  rebuildMateMarkers();
+  renderJointList();
+  updateJointPartSelects();
+  if (parts.length === 0) document.querySelector('#empty-state').classList.remove('hidden');
+  showToast(`${label} removed`);
+});
+
+function showToast(message) {
+  const toast = document.querySelector('#toast');
+  toast.textContent = message;
+  toast.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('visible'), 2300);
+}
+
+function disposeOverlayObject(object) {
+  object.traverse((child) => {
+    if (child.geometry) child.geometry.dispose();
+    if (child.material) (Array.isArray(child.material) ? child.material : [child.material]).forEach((material) => material.dispose());
+  });
+}
+
+function clearOverlay(group) {
+  for (const child of [...group.children]) {
+    group.remove(child);
+    disposeOverlayObject(child);
+  }
+}
+
+function setTool(tool) {
+  if (['move','rotate'].includes(tool) && !selectedPart) {
+    showToast('Select a part before moving or rotating it');
+    return;
+  }
+  activeTool = tool;
+  hoveredMateConnector = null;
+  document.querySelector('#connector-hover').classList.add('hidden');
+  for (const [id, value] of [['select-tool','select'],['measure-tool','measure'],['move-tool','move'],['rotate-tool','rotate']]) {
+    document.getElementById(id).classList.toggle('active', tool === value);
+  }
+  document.querySelectorAll('.pick-connector').forEach((button) => {
+    button.classList.toggle('active', tool === `pick-anchor-${button.dataset.pickConnector}`);
+  });
+  document.querySelector('#measure-hint').classList.toggle('hidden', tool !== 'measure');
+  document.querySelector('#viewport-hint').classList.toggle('hidden', !tool.startsWith('pick-anchor-'));
+  if (tool.startsWith('pick-anchor-')) {
+    const side = tool.endsWith('-a') ? 'A' : 'B';
+    document.querySelector('#viewport-hint-text').textContent = `Connector ${side}: hover a circle to snap, or click a surface`;
+  }
+  renderer.domElement.style.cursor = ['measure','pick-anchor-a','pick-anchor-b'].includes(tool) ? 'crosshair' : 'default';
+  if (tool !== 'measure') clearMeasurement();
+  syncTransformControls();
+}
+document.querySelector('#select-tool').addEventListener('click', () => setTool('select'));
+document.querySelector('#measure-tool').addEventListener('click', () => setTool('measure'));
+document.querySelector('#move-tool').addEventListener('click', () => setTool('move'));
+document.querySelector('#rotate-tool').addEventListener('click', () => setTool('rotate'));
+document.querySelectorAll('.pick-connector').forEach((button) => button.addEventListener('click', () => setTool(`pick-anchor-${button.dataset.pickConnector}`)));
+document.querySelector('#cancel-viewport-tool').addEventListener('click', () => setTool('select'));
+document.querySelector('#clear-measure').addEventListener('click', clearMeasurement);
+document.querySelector('#copy-selection').addEventListener('click', copySelectedParts);
+document.querySelector('#paste-selection').addEventListener('click', pasteParts);
+
+function clearMeasurement() {
+  measurePoints = [];
+  clearOverlay(measureOverlay);
+  document.querySelector('#measure-hint').textContent = 'Click two points on a part to measure ';
+  const clear = document.createElement('button');
+  clear.id = 'clear-measure';
+  clear.textContent = 'Clear';
+  document.querySelector('#measure-hint').append(clear);
+  clear.addEventListener('click', clearMeasurement);
+}
+
+function addMeasurement(points) {
+  clearOverlay(measureOverlay);
+  const material = makeMaterial('#e26f54', { emissive: '#963c2b', emissiveIntensity: 0.2 });
+  for (const point of points) {
+    const marker = new THREE.Mesh(new THREE.SphereGeometry(1.15, 16, 12), material);
+    marker.position.copy(point);
+    measureOverlay.add(marker);
+  }
+  const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
+  const line = new THREE.Line(lineGeometry, new THREE.LineBasicMaterial({ color: '#e26f54', depthTest: false }));
+  line.renderOrder = 10;
+  measureOverlay.add(line);
+  const distance = points[0].distanceTo(points[1]);
+  const hint = document.querySelector('#measure-hint');
+  hint.replaceChildren(document.createTextNode(`Distance: ${distance.toFixed(2)} mm`));
+  const clear = document.createElement('button');
+  clear.id = 'clear-measure';
+  clear.textContent = 'Clear';
+  hint.append(clear);
+  clear.addEventListener('click', clearMeasurement);
+}
+
+const viewport = document.querySelector('#viewport');
+function resize() {
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  if (!width || !height) return;
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.setSize(width, height, false);
+}
+new ResizeObserver(resize).observe(viewport);
+resize();
+
+function updatePointer(event) {
+  const bounds = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((event.clientX - bounds.left) / bounds.width) * 2 - 1;
+  pointer.y = -((event.clientY - bounds.top) / bounds.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+}
+
+const circularFeatureCache = new WeakMap();
+
+function getCircularFeatures(geometry) {
+  const cached = circularFeatureCache.get(geometry);
+  if (cached) return cached;
+  const positions = geometry.attributes.position;
+  if (!positions || positions.count < 3) return [];
+  const index = geometry.index;
+  const available = index ? index.count : positions.count;
+  const start = geometry.drawRange.start || 0;
+  const end = Number.isFinite(geometry.drawRange.count)
+    ? Math.min(available, start + geometry.drawRange.count)
+    : available;
+  const edgeMap = new Map();
+  const vertices = new Map();
+  const vertexKey = (vertexIndex) => {
+    const point = new THREE.Vector3().fromBufferAttribute(positions, vertexIndex);
+    const key = `${point.x.toFixed(4)},${point.y.toFixed(4)},${point.z.toFixed(4)}`;
+    vertices.set(key, point);
+    return key;
+  };
+  for (let offset = start; offset + 2 < end; offset += 3) {
+    const indices = index
+      ? [index.getX(offset), index.getX(offset + 1), index.getX(offset + 2)]
+      : [offset, offset + 1, offset + 2];
+    const points = indices.map((vertex) => new THREE.Vector3().fromBufferAttribute(positions, vertex));
+    const normal = points[1].clone().sub(points[0]).cross(points[2].clone().sub(points[0])).normalize();
+    for (let edge = 0; edge < 3; edge += 1) {
+      const first = vertexKey(indices[edge]);
+      const second = vertexKey(indices[(edge + 1) % 3]);
+      const key = first < second ? `${first}|${second}` : `${second}|${first}`;
+      const entry = edgeMap.get(key) || { first, second, normals: [] };
+      entry.normals.push(normal);
+      edgeMap.set(key, entry);
+    }
+  }
+  const adjacency = new Map();
+  for (const edge of edgeMap.values()) {
+    if (edge.normals.length < 2 || !edge.normals.some((normal, index) =>
+      edge.normals.slice(index + 1).some((other) => normal.dot(other) < 0.82))) continue;
+    for (const [from, to] of [[edge.first, edge.second], [edge.second, edge.first]]) {
+      const neighbors = adjacency.get(from) || new Set();
+      neighbors.add(to);
+      adjacency.set(from, neighbors);
+    }
+  }
+  const visited = new Set();
+  const features = [];
+  for (const startKey of adjacency.keys()) {
+    if (visited.has(startKey)) continue;
+    const component = [];
+    const stack = [startKey];
+    visited.add(startKey);
+    while (stack.length) {
+      const key = stack.pop();
+      component.push(vertices.get(key));
+      for (const neighbor of adjacency.get(key)) {
+        if (visited.has(neighbor)) continue;
+        visited.add(neighbor);
+        stack.push(neighbor);
+      }
+    }
+    if (component.length < 8) continue;
+    const center = component.reduce((sum, point) => sum.add(point), new THREE.Vector3())
+      .multiplyScalar(1 / component.length);
+    let farthest = component[0];
+    for (const point of component) {
+      if (point.distanceToSquared(component[0]) > farthest.distanceToSquared(component[0])) farthest = point;
+    }
+    const baseline = farthest.clone().sub(component[0]);
+    let normal = null;
+    let normalLength = 0;
+    for (const point of component) {
+      const candidate = baseline.clone().cross(point.clone().sub(component[0]));
+      if (candidate.lengthSq() > normalLength) {
+        normal = candidate;
+        normalLength = candidate.lengthSq();
+      }
+    }
+    if (!normal || normalLength < 1e-8) continue;
+    normal.normalize();
+    const radii = [];
+    let planar = true;
+    for (const point of component) {
+      const offset = point.clone().sub(center);
+      if (Math.abs(offset.dot(normal)) > Math.max(0.08, center.distanceTo(point) * 0.025)) planar = false;
+      offset.addScaledVector(normal, -offset.dot(normal));
+      radii.push(offset.length());
+    }
+    const radius = radii.reduce((sum, value) => sum + value, 0) / radii.length;
+    const deviation = radii.reduce((maximum, value) => Math.max(maximum, Math.abs(value - radius)), 0);
+    if (!planar || radius < 1 || deviation > Math.max(0.12, radius * 0.06)) continue;
+    features.push({ position: center, axis: normal, radius });
+  }
+  circularFeatureCache.set(geometry, features);
+  return features;
+}
+
+function circularMateTargets(part) {
+  const rawTargets = [];
+  part.updateMatrixWorld(true);
+  part.traverse((mesh) => {
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const features = getCircularFeatures(mesh.geometry);
+    if (!features.length) return;
+    const partInverse = part.matrixWorld.clone().invert();
+    const relativeMatrix = partInverse.multiply(mesh.matrixWorld);
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(relativeMatrix);
+    for (const feature of features) {
+      const position = feature.position.clone().applyMatrix4(relativeMatrix);
+      const axis = feature.axis.clone().applyMatrix3(normalMatrix).normalize();
+      rawTargets.push({ position, axis, radius: feature.radius });
+    }
+  });
+  const paired = new Set();
+  const targets = [];
+  for (let index = 0; index < rawTargets.length; index += 1) {
+    if (paired.has(index)) continue;
+    const first = rawTargets[index];
+    let target = first;
+    for (let otherIndex = index + 1; otherIndex < rawTargets.length; otherIndex += 1) {
+      if (paired.has(otherIndex)) continue;
+      const second = rawTargets[otherIndex];
+      if (Math.abs(first.axis.dot(second.axis)) < 0.98 || Math.abs(first.radius - second.radius) > 0.15) continue;
+      const delta = second.position.clone().sub(first.position);
+      const axialDistance = delta.dot(first.axis);
+      delta.addScaledVector(first.axis, -axialDistance);
+      if (Math.abs(axialDistance) < 0.2 || delta.length() > 0.2) continue;
+      target = {
+        position: first.position.clone().add(second.position).multiplyScalar(0.5),
+        axis: first.axis,
+        radius: (first.radius + second.radius) / 2,
+      };
+      paired.add(otherIndex);
+      break;
+    }
+    paired.add(index);
+    if (part.userData.anchors.some((anchor) => anchor.label !== 'Origin'
+      && anchor.position.distanceTo(target.position) < 0.2 && Math.abs(anchor.axis.dot(target.axis)) > 0.98)) continue;
+    targets.push({ ...target, label: 'Circle center' });
+  }
+  return targets;
+}
+
+function findHoverMateConnector(event) {
+  const canvasBounds = renderer.domElement.getBoundingClientRect();
+  const viewportBounds = viewport.getBoundingClientRect();
+  const hits = raycaster.intersectObjects(parts.flatMap((part) => part.children), true);
+  let closest = null;
+  const consider = (part, anchor, index, localPosition, localAxis, radius, isCircle) => {
+    const worldPoint = part.localToWorld(localPosition.clone());
+    const projected = worldPoint.clone().project(camera);
+    if (projected.z < -1 || projected.z > 1) return;
+    const screenX = canvasBounds.left + (projected.x + 1) * canvasBounds.width / 2;
+    const screenY = canvasBounds.top + (1 - projected.y) * canvasBounds.height / 2;
+    const radial = new THREE.Vector3(1,0,0);
+    radial.addScaledVector(localAxis, -radial.dot(localAxis)).normalize().multiplyScalar(radius);
+    const edge = part.localToWorld(localPosition.clone().add(radial)).project(camera);
+    const radiusPixels = Math.hypot((edge.x - projected.x) * canvasBounds.width / 2, (edge.y - projected.y) * canvasBounds.height / 2);
+    const threshold = Math.max(6, Math.min(18, radiusPixels * 1.3));
+    const pointerDistance = Math.hypot(event.clientX - screenX, event.clientY - screenY);
+    if (pointerDistance > threshold) return;
+    const anchorDistance = raycaster.ray.origin.distanceTo(worldPoint);
+    if (hits[0] && hits[0].distance + 1 < anchorDistance) return;
+    const score = pointerDistance / threshold;
+    if (!closest || score < closest.score) {
+      closest = { part, anchor, index, worldPoint, screenX, screenY, score, isCircle };
+      if (isCircle) {
+        closest.localPosition = localPosition.clone();
+        closest.localAxis = localAxis.clone();
+      }
+    }
+  };
+  for (const part of parts) {
+    part.updateMatrixWorld(true);
+    for (let index = 0; index < part.userData.anchors.length; index += 1) {
+      const anchor = part.userData.anchors[index];
+      if (anchor.label === 'Origin') continue;
+      consider(part, anchor, index, anchor.position, anchor.axis,
+        anchor.custom ? 3 : anchor.label.startsWith('Port') ? 4.2 : 2.4, false);
+    }
+    for (const target of circularMateTargets(part)) {
+      consider(part, target, null, target.position, target.axis, target.radius, true);
+    }
+  }
+  if (!closest) return null;
+  closest.left = screenXToViewport(closest.screenX, viewportBounds);
+  closest.top = closest.screenY - viewportBounds.top;
+  return closest;
+}
+
+function screenXToViewport(screenX, bounds) {
+  return screenX - bounds.left;
+}
+
+function showHoveredMateConnector(event) {
+  hoveredMateConnector = findHoverMateConnector(event);
+  const overlay = document.querySelector('#connector-hover');
+  if (!hoveredMateConnector) {
+    overlay.classList.add('hidden');
+    return;
+  }
+  overlay.style.left = `${hoveredMateConnector.left}px`;
+  overlay.style.top = `${hoveredMateConnector.top}px`;
+  document.querySelector('#connector-hover-label').textContent = `${hoveredMateConnector.anchor.label} · ${hoveredMateConnector.part.userData.name}`;
+  if (hoveredMateConnector.isCircle) document.querySelector('#connector-hover-label').textContent = `Circle center · ${hoveredMateConnector.part.userData.name}`;
+  overlay.classList.remove('hidden');
+}
+
+renderer.domElement.addEventListener('pointermove', (event) => {
+  updatePointer(event);
+  if (activeTool.startsWith('pick-anchor-')) {
+    showHoveredMateConnector(event);
+    return;
+  }
+  const hit = raycaster.intersectObjects(parts.flatMap((part) => part.children), true)[0];
+  if (hit && activeTool === 'measure') {
+    const point = hit.point;
+    document.querySelector('#cursor-position').textContent = `X ${point.x.toFixed(1)}   Y ${point.y.toFixed(1)}   Z ${point.z.toFixed(1)} mm`;
+  }
+});
+renderer.domElement.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || !parts.length) return;
+  updatePointer(event);
+  if (activeTool.startsWith('pick-anchor-')) {
+    const side = activeTool.endsWith('-a') ? 'a' : 'b';
+    const candidate = findHoverMateConnector(event);
+    if (candidate) {
+      if (candidate.isCircle) addCircularMateConnector(side, candidate);
+      else chooseMateConnector(side, candidate.part, candidate.index);
+      return;
+    }
+  }
+  const hit = raycaster.intersectObjects(parts.flatMap((part) => part.children), true)[0];
+  if (activeTool.startsWith('pick-anchor-')) {
+    if (!hit) {
+      showToast('Click directly on a visible part surface');
+      return;
+    }
+    placeMateConnector(activeTool.endsWith('-a') ? 'a' : 'b', hit);
+    return;
+  }
+  if (activeTool === 'measure') {
+    if (!hit) return;
+    measurePoints.push(hit.point.clone());
+    if (measurePoints.length === 1) {
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(1.15, 16, 12), makeMaterial('#e26f54'));
+      marker.position.copy(hit.point);
+      measureOverlay.add(marker);
+      const hint = document.querySelector('#measure-hint');
+      hint.replaceChildren(document.createTextNode('Now click the second point '));
+      const clear = document.createElement('button');
+      clear.id = 'clear-measure';
+      clear.textContent = 'Clear';
+      hint.append(clear);
+      clear.addEventListener('click', clearMeasurement);
+    } else {
+      measurePoints = measurePoints.slice(-2);
+      addMeasurement(measurePoints);
+    }
+    return;
+  }
+  if (!hit) {
+    selectPart(null);
+    return;
+  }
+  const root = hit.object.userData.partRoot;
+  if (root) selectPart(root, { toggle: event.shiftKey || event.ctrlKey || event.metaKey });
+});
+renderer.domElement.addEventListener('pointerleave', () => {
+  hoveredMateConnector = null;
+  document.querySelector('#connector-hover').classList.add('hidden');
+});
+
+function fitView() {
+  if (!parts.length) {
+    controls.target.set(0,0,0);
+    camera.position.set(145,130,180);
+    controls.update();
+    return;
+  }
+  const bounds = new THREE.Box3().setFromObject(assembly);
+  const center = bounds.getCenter(new THREE.Vector3());
+  const size = bounds.getSize(new THREE.Vector3());
+  const maxSize = Math.max(size.x, size.y, size.z, 30);
+  controls.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(maxSize * 1.35, maxSize * 1.15, maxSize * 1.65));
+  camera.near = Math.max(maxSize / 1000, 0.01);
+  camera.far = Math.max(maxSize * 100, 10000);
+  camera.updateProjectionMatrix();
+  controls.maxDistance = Math.max(maxSize * 20, 500);
+  controls.update();
+}
+document.querySelector('#fit-view').addEventListener('click', fitView);
+
+document.querySelector('#capture-open').addEventListener('click', () => {
+  if (!parts.length) {
+    showToast('Add a part to the assembly before capturing');
+    return;
+  }
+  document.querySelector('#capture-dialog').showModal();
+});
+document.querySelector('#capture-download').addEventListener('click', captureAssembly);
+
+async function captureAssembly() {
+  const [width,height] = document.querySelector('#capture-resolution').value.split('x').map(Number);
+  const background = document.querySelector('#capture-background').value;
+  const includeJoints = document.querySelector('#capture-joints').checked;
+  let captureRenderer;
+  const originalBackground = scene.background;
+  const visibility = [grid, axisX, jointOverlay, connectorOverlay, measureOverlay, transformHelper, selectionOverlay].map((object) => object.visible);
+  const highlightedMaterials = [];
+  try {
+    captureRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: background === 'transparent', preserveDrawingBuffer: true });
+    captureRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    captureRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    captureRenderer.toneMappingExposure = 1.2;
+    captureRenderer.setSize(width, height, false);
+    grid.visible = false;
+    axisX.visible = false;
+    jointOverlay.visible = includeJoints;
+    connectorOverlay.visible = includeJoints;
+    measureOverlay.visible = false;
+    transformHelper.visible = false;
+    selectionOverlay.visible = false;
+    for (const part of selectedParts) {
+      part.traverse((object) => {
+        if (!object.isMesh || !object.material) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach((material) => {
+          if (!material.emissive) return;
+          highlightedMaterials.push({ material, emissive: material.emissive.clone(), intensity: material.emissiveIntensity });
+          material.emissive.set('#000000');
+          material.emissiveIntensity = 0;
+        });
+      });
+    }
+
+    scene.background = background === 'transparent' ? null : new THREE.Color(background === 'graphite' ? '#202938' : '#f4f6fa');
+    captureRenderer.setClearColor(background === 'transparent' ? 0x000000 : background === 'graphite' ? 0x202938 : 0xf4f6fa, background === 'transparent' ? 0 : 1);
+    const bounds = new THREE.Box3().setFromObject(assembly);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const captureCamera = camera.clone();
+    const viewDirection = camera.position.clone().sub(controls.target).normalize();
+    const distance = Math.max(sphere.radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.25, 50);
+    captureCamera.position.copy(center).add(viewDirection.multiplyScalar(distance));
+    captureCamera.aspect = width / height;
+    captureCamera.near = Math.max(distance / 10000, 0.01);
+    captureCamera.far = distance + sphere.radius * 5 + 100;
+    captureCamera.lookAt(center);
+    captureCamera.updateProjectionMatrix();
+    captureRenderer.render(scene, captureCamera);
+
+    const blob = await new Promise((resolve) => captureRenderer.domElement.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('The browser could not create the PNG image.');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `robot-assembly-${new Date().toISOString().replace(/[:.]/g,'-')}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    document.querySelector('#capture-dialog').close();
+    showToast(`${width} × ${height} presentation image saved`);
+  } catch (error) {
+    console.error('Could not capture assembly', error);
+    showToast(`Could not capture assembly: ${error.message}`);
+  } finally {
+    scene.background = originalBackground;
+    [grid, axisX, jointOverlay, connectorOverlay, measureOverlay, transformHelper, selectionOverlay].forEach((object, index) => { object.visible = visibility[index]; });
+    highlightedMaterials.forEach(({ material, emissive, intensity }) => {
+      material.emissive.copy(emissive);
+      material.emissiveIntensity = intensity;
+    });
+    if (captureRenderer) captureRenderer.dispose();
+  }
+}
+
+async function loadFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  for (const file of files) {
+    const extension = file.name.split('.').pop().toLowerCase();
+    try {
+      let group;
+      if (['step','stp'].includes(extension)) group = await loadStep(file);
+      else if (extension === 'stl') group = await loadStl(file);
+      else if (extension === 'obj') group = await loadObj(file);
+      else if (extension === '3mf') group = await load3mf(file);
+      else if (extension === 'gltf' || extension === 'glb') group = await loadGltf(file);
+      else throw new Error('Unsupported file type.');
+      const dimensions = measureDimensions(group);
+      centerGeometry(group);
+      const color = group.children.find((child) => child.isMesh)?.material?.color?.getStyle() || '#7587d9';
+      preparePart(group, { id: crypto.randomUUID(), name: file.name.replace(/\.[^.]+$/, ''), kind: 'Imported CAD', dimensions, color, source: `Imported ${extension.toUpperCase()}`, anchors: [{ position: new THREE.Vector3(), axis: new THREE.Vector3(0,0,1), label: 'Origin' }] });
+      showToast(`${file.name} imported`);
+    } catch (error) {
+      console.error(`Could not import ${file.name}`, error);
+      showToast(`Could not import ${file.name}: ${error.message || 'unsupported or invalid file'}`);
+    }
+  }
+  fitView();
+}
+
+function centerGeometry(group) {
+  const box = new THREE.Box3().setFromObject(group);
+  const center = box.getCenter(new THREE.Vector3());
+  group.position.sub(center);
+  group.updateMatrixWorld(true);
+}
+
+async function loadStl(file) {
+  const geometry = new STLLoader().parse(await file.arrayBuffer());
+  geometry.computeVertexNormals();
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(geometry, makeMaterial('#8797d4')));
+  return group;
+}
+
+async function loadObj(file) {
+  const text = await file.text();
+  const group = new OBJLoader().parse(text);
+  group.traverse((object) => {
+    if (object.isMesh) object.material = makeMaterial('#8797d4');
+  });
+  return group;
+}
+
+async function load3mf(file) {
+  const group = new ThreeMFLoader().parse(await file.arrayBuffer());
+  return group;
+}
+
+async function loadGltf(file) {
+  const loader = new GLTFLoader();
+  const data = await file.arrayBuffer();
+  const basePath = new URL('.', window.location.href).href;
+  return new Promise((resolve, reject) => {
+    loader.parse(data, basePath, (result) => {
+      result.scene.scale.multiplyScalar(1000);
+      resolve(result.scene);
+    }, reject);
+  });
+}
+
+async function loadStep(file) {
+  const moduleUrl = 'https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/+esm';
+  const imported = await import(moduleUrl);
+  const factory = imported.default || imported.occtimportjs;
+  if (typeof factory !== 'function') throw new Error('STEP importer did not initialize.');
+  const occt = await factory({
+    locateFile: (path) => `https://cdn.jsdelivr.net/npm/occt-import-js@0.0.23/dist/${path}`,
+  });
+  const result = occt.ReadStepFile(new Uint8Array(await file.arrayBuffer()), {
+    linearUnit: 'millimeter', linearDeflection: 0.08, angularDeflection: 0.5,
+  });
+  if (!result.success || !result.meshes?.length) throw new Error('No solid geometry found in STEP file.');
+  const group = new THREE.Group();
+  for (const source of result.meshes) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(source.attributes.position.array, 3));
+    if (source.attributes.normal?.array) geometry.setAttribute('normal', new THREE.Float32BufferAttribute(source.attributes.normal.array, 3));
+    else geometry.computeVertexNormals();
+    if (source.index?.array) geometry.setIndex(Array.from(source.index.array));
+    const color = source.color ? new THREE.Color(source.color[0], source.color[1], source.color[2]) : new THREE.Color('#8797d4');
+    group.add(new THREE.Mesh(geometry, makeMaterial(color, { metalness: 0.04 })));
+  }
+  return group;
+}
+
+const fileInput = document.querySelector('#file-input');
+for (const id of ['import-top','open-import','empty-import']) document.getElementById(id).addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => {
+  loadFiles(fileInput.files);
+  fileInput.value = '';
+});
+
+let dragCounter = 0;
+viewport.addEventListener('dragenter', (event) => {
+  event.preventDefault();
+  dragCounter += 1;
+  document.querySelector('#drop-overlay').classList.add('active');
+});
+viewport.addEventListener('dragover', (event) => event.preventDefault());
+viewport.addEventListener('dragleave', (event) => {
+  event.preventDefault();
+  dragCounter = Math.max(0, dragCounter - 1);
+  if (dragCounter === 0) document.querySelector('#drop-overlay').classList.remove('active');
+});
+viewport.addEventListener('drop', (event) => {
+  event.preventDefault();
+  dragCounter = 0;
+  document.querySelector('#drop-overlay').classList.remove('active');
+  loadFiles(event.dataTransfer.files);
+});
+
+document.querySelector('#save-project').addEventListener('click', () => {
+  const data = {
+    format: 'BenchCAD assembly',
+    version: 1,
+    units: 'mm',
+    parts: parts.map((part) => ({
+      id: part.userData.partId,
+      name: part.userData.name,
+      source: part.userData.source,
+      kind: part.userData.kind,
+      color: part.userData.color,
+      dimensions: part.userData.dimensions,
+      position: part.position.toArray(),
+      rotationDegrees: [part.rotation.x,part.rotation.y,part.rotation.z].map((value) => Number(THREE.MathUtils.radToDeg(value).toFixed(3))),
+      anchors: part.userData.anchors.map((anchor) => ({
+        label: anchor.label,
+        position: anchor.position.toArray(),
+        axis: anchor.axis.toArray(),
+        custom: Boolean(anchor.custom),
+      })),
+    })),
+    joints: joints.map((joint) => ({
+      type: joint.type,
+      partA: joint.partA.userData.partId,
+      partB: joint.partB.userData.partId,
+      connectorA: joint.anchorAIndex,
+      connectorB: joint.anchorBIndex,
+      offsetFrame: 'part-a-local',
+      offset: joint.offsets,
+    })),
+    note: 'Assembly metadata only. Imported source CAD files are not embedded.',
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'robot-prototype.benchcad.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  showToast('Assembly metadata exported');
+});
+
+document.querySelector('#help-button').addEventListener('click', () => document.querySelector('#help-dialog').showModal());
+document.addEventListener('keydown', (event) => {
+  const target = event.target;
+  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) {
+    if (event.key === 'Escape') target.blur();
+    return;
+  }
+  const modifier = event.ctrlKey || event.metaKey;
+  if (modifier && event.key.toLowerCase() === 'c' && selectedParts.size) {
+    event.preventDefault();
+    copySelectedParts();
+    return;
+  }
+  if (modifier && event.key.toLowerCase() === 'v' && objectClipboard) {
+    event.preventDefault();
+    pasteParts();
+    return;
+  }
+  if (event.key === 'Escape') setTool('select');
+  if (event.key.toLowerCase() === 'm') setTool('measure');
+  if (event.key.toLowerCase() === 'v') setTool('select');
+  if (event.key.toLowerCase() === 'g') setTool('move');
+  if (event.key.toLowerCase() === 'r') setTool('rotate');
+  if (event.key === '/' && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    document.querySelector('#part-search').focus();
+  }
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
