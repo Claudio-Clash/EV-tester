@@ -1,8 +1,29 @@
 # BenchCAD
 
-BenchCAD is a browser-based robot assembly workspace for viewing Fusion 360 exports, arranging a starter set of Technic-style parts, aligning connector points with joints, and measuring distances on model surfaces.
+BenchCAD is a robot assembly workspace for viewing Fusion 360 exports, arranging a starter set of Technic-style parts, aligning connector points with joints, and measuring distances on model surfaces.
 
-## Run locally
+## Windows desktop app
+
+The Windows installer is named `BenchCAD-Setup-<version>.exe`. A version tag (`v*`) builds the installer and attaches it to a GitHub Release. You can also run the **Build BenchCAD for Windows** workflow manually and download the installer artifact from its run.
+
+To run from source, install Node.js 24 or later, then run:
+
+```powershell
+npm ci
+npm start
+```
+
+To build the installer locally:
+
+```powershell
+npm run package:win
+```
+
+The installer is written to `release/`. The packaged app serves its UI locally and does not require a separate web server. Three.js and the STEP importer are still loaded from jsDelivr, so an internet connection is required.
+
+The installer is not code-signed, so Windows may show a SmartScreen warning the first time you run it.
+
+## Run in a browser
 
 Serve this folder with any static HTTP server and open `index.html` in a modern browser. For example, with Python installed:
 
@@ -10,7 +31,7 @@ Serve this folder with any static HTTP server and open `index.html` in a modern 
 python -m http.server 8000
 ```
 
-Three.js and the STEP (Open CASCADE) importer are loaded from jsDelivr, so an internet connection is needed. Browser modules should be served over HTTP rather than opened as a `file://` URL.
+Browser modules should be served over HTTP rather than opened as a `file://` URL.
 
 ## Importing Fusion 360 designs
 
