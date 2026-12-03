@@ -13,6 +13,7 @@
   },
   "scripts": {
     "start": "electron .",
+    "test": "node --test",
     "package:win": "electron-builder --win nsis --publish never"
   },
   "devDependencies": {
@@ -34,6 +35,7 @@
       "desktop.cjs",
       "index.html",
       "app.js",
+      "project-transform.mjs",
       "styles.css",
       "README.md",
       "package.json"
