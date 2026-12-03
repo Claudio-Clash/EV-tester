@@ -1389,7 +1389,7 @@ const jointDescriptions = {
   'connector-mate': 'Locks linked parts into one rigid group so moving one moves the others with it.',
   revolute: 'Aligns the parts around a hinge-like axis; continuous rotational limits are not simulated yet.',
   slider: 'Aligns the parts along a linear axis; continuous sliding limits are not simulated yet.',
-  pin: 'Attaches a Technic pin to a beam using the selected pin seat; it does not simulate friction or later motion.',
+  pin: 'Aligns a Technic pin with a beam hole; it does not simulate friction or later motion.',
   axle: 'Aligns a Technic axle with its connector; it does not simulate axle rotation or later motion.',
 };
 const jointTypeSelect = document.querySelector('#joint-type');
@@ -1587,24 +1587,31 @@ function createJoint() {
   const anchorA = partA.userData.anchors[anchorAIndex] || partA.userData.anchors[0];
   const anchorB = partB.userData.anchors[anchorBIndex] || partB.userData.anchors[0];
   const offsets = ['x','y','z'].map((axis) => Number(document.getElementById(`offset-${axis}`).value) || 0);
-  const jointData = { type, partA, partB, anchorAIndex, anchorBIndex, offsets };
-  const pinBeamParts = getPinBeamJointParts(jointData);
-  const pinJoint = pinBeamParts;
-  const movingPart = pinJoint ? (automaticPinSeat ? pinBeamParts.beam : pinBeamParts.pin) : partA;
-  const originalTransform = captureTransform(movingPart);
-  const connectedComponent = getConnectorMateComponent(movingPart);
+  const originalTransform = captureTransform(partA);
+  const connectedComponent = getConnectorMateComponent(partA);
   const rigidComponent = type === 'connector-mate' || connectedComponent.size > 1 ? connectedComponent : null;
   const originalComponentTransforms = rigidComponent ? captureComponentTransforms(rigidComponent) : null;
-  alignPartToJoint(jointData, movingPart);
-  if (rigidComponent) applyRigidComponentTransform(movingPart, originalComponentTransforms, captureTransform(movingPart));
+  const worldAxisA = anchorA.axis.clone().applyQuaternion(partA.quaternion).normalize();
+  const worldAxisB = anchorB.axis.clone().applyQuaternion(partB.quaternion).normalize();
+  const axisRelation = jointAxisRelation(type);
+  const align = new THREE.Quaternion().setFromUnitVectors(worldAxisA, worldAxisB.multiplyScalar(axisRelation));
+  partA.quaternion.premultiply(align);
+  partA.updateMatrixWorld(true);
+  partB.updateMatrixWorld(true);
+  const pointA = partA.localToWorld(anchorA.position.clone());
+  const pointB = partB.localToWorld(anchorB.position.clone());
+  partA.position.add(pointB.sub(pointA));
+  partA.position.add(new THREE.Vector3(...offsets).applyQuaternion(partA.quaternion));
+  partA.updateMatrixWorld(true);
+  if (rigidComponent) applyRigidComponentTransform(partA, originalComponentTransforms, captureTransform(partA));
   const proposedComponentTransforms = rigidComponent ? captureComponentTransforms(rigidComponent) : null;
   const collision = !clippingAllowed && (rigidComponent
     ? componentTransformPathHasCollision(rigidComponent, originalComponentTransforms, proposedComponentTransforms)
-    : partHasCollision(movingPart));
+    : partHasCollision(partA));
   if (collision) {
     if (rigidComponent) restoreComponentTransforms(originalComponentTransforms);
-    else restoreTransform(movingPart, originalTransform);
-    feedback.textContent = `Joint blocked: moving ${pinJoint && movingPart === pinBeamParts.pin ? 'the friction pin' : pinJoint ? 'the beam' : 'Part A'} would overlap another part. Enable Allow clipping to continue.`;
+    else restoreTransform(partA, originalTransform);
+    feedback.textContent = 'Joint blocked: moving Part A would overlap another part. Enable Allow clipping to continue.';
     showToast('Joint blocked because it would clip parts together.');
     return;
   }
@@ -1618,7 +1625,7 @@ function createJoint() {
   renderJointList();
   feedback.classList.add('success');
   feedback.textContent = `${jointTypeName(type)} joint created with ${offsets.map((value) => value.toFixed(1)).join(', ')} mm offset.${automaticPinSeat ? ' Pin seating adjusted to prevent beam overlap.' : ''}`;
-  showToast(automaticPinSeat ? 'Pin seating adjusted to avoid beam overlap' : `${jointTypeName(type)} joint created`);
+  showToast(automaticPinSeat ? 'Beam positioned to avoid pin-side overlap' : `${jointTypeName(type)} joint created`);
   updatePartUI();
 }
 
@@ -1630,15 +1637,9 @@ function jointTypeName(type) {
   return type === 'connector-mate' ? 'Connector mate' : capitalize(type);
 }
 
-function isBuiltInPin(part) {
-  return part.userData.source === 'Technic starter library' && part.userData.catalogId === 'pin';
-}
-
-function isBuiltInBeam(part) {
-  return part.userData.source === 'Technic starter library' && part.userData.catalogId?.startsWith('beam-');
-}
-
 function getAutomaticPinSeat(partA, partB, anchorAIndex, anchorBIndex, type) {
+  const isBuiltInPin = (part) => part.userData.source === 'Technic starter library' && part.userData.catalogId === 'pin';
+  const isBuiltInBeam = (part) => part.userData.source === 'Technic starter library' && part.userData.catalogId?.startsWith('beam-');
   const pin = isBuiltInPin(partA) ? partA : isBuiltInPin(partB) ? partB : null;
   const beam = isBuiltInBeam(partA) ? partA : isBuiltInBeam(partB) ? partB : null;
   if (!pin || !beam) return null;
@@ -1683,63 +1684,11 @@ function getAutomaticPinSeat(partA, partB, anchorAIndex, anchorBIndex, type) {
   return { side: pinSide, index: oppositeSeat };
 }
 
-function getPinBeamJointParts(joint) {
-  let pin;
-  let beam;
-  let pinAnchorIndex;
-  let beamAnchorIndex;
-  if (isBuiltInPin(joint.partA) && isBuiltInBeam(joint.partB)) {
-    pin = joint.partA;
-    beam = joint.partB;
-    pinAnchorIndex = joint.anchorAIndex;
-    beamAnchorIndex = joint.anchorBIndex;
-  } else if (isBuiltInPin(joint.partB) && isBuiltInBeam(joint.partA)) {
-    pin = joint.partB;
-    beam = joint.partA;
-    pinAnchorIndex = joint.anchorBIndex;
-    beamAnchorIndex = joint.anchorAIndex;
-  } else {
-    return null;
-  }
-  const pinAnchor = pin.userData.anchors[pinAnchorIndex];
-  const beamAnchor = beam.userData.anchors[beamAnchorIndex];
-  if (!pinAnchor?.label.startsWith('Pin seat') || !beamAnchor?.label.startsWith('Hole') || beamAnchor.custom) return null;
-  return { pin, beam };
-}
-
-function alignPartToJoint(joint, movingPart) {
-  const movingIsPartA = movingPart === joint.partA;
-  const movingAnchor = movingIsPartA
-    ? joint.partA.userData.anchors[joint.anchorAIndex]
-    : joint.partB.userData.anchors[joint.anchorBIndex];
-  const targetPart = movingIsPartA ? joint.partB : joint.partA;
-  const targetAnchor = movingIsPartA
-    ? joint.partB.userData.anchors[joint.anchorBIndex]
-    : joint.partA.userData.anchors[joint.anchorAIndex];
-
-  movingPart.updateMatrixWorld(true);
-  targetPart.updateMatrixWorld(true);
-  const movingAxis = movingAnchor.axis.clone().applyQuaternion(movingPart.quaternion).normalize();
-  const targetAxis = targetAnchor.axis.clone().applyQuaternion(targetPart.quaternion).normalize();
-  const alignment = new THREE.Quaternion().setFromUnitVectors(
-    movingAxis,
-    targetAxis.multiplyScalar(jointAxisRelation(joint.type)),
-  );
-  movingPart.quaternion.premultiply(alignment).normalize();
-  movingPart.updateMatrixWorld(true);
-
-  const movingPoint = movingPart.localToWorld(movingAnchor.position.clone());
-  const targetPoint = targetPart.localToWorld(targetAnchor.position.clone());
-  const offset = new THREE.Vector3(...(joint.offsets || [0, 0, 0])).applyQuaternion(joint.partA.quaternion);
-  movingPart.position.add(targetPoint.sub(movingPoint).addScaledVector(offset, movingIsPartA ? 1 : -1));
-  movingPart.updateMatrixWorld(true);
-}
-
 function capitalize(value) { return value.charAt(0).toUpperCase() + value.slice(1); }
 function renderJointList() {
   const list = document.querySelector('#joints-list');
   document.querySelector('#joint-list-count').textContent = String(joints.length);
-  list.innerHTML = joints.length ? joints.map((joint) => `<div class="joint-item"><button type="button" class="joint-item-select" data-select-joint="${joint.id}" aria-label="Highlight joint between ${escapeHtml(joint.partA.userData.name)} and ${escapeHtml(joint.partB.userData.name)}"><span class="joint-item-icon">${joint.type === 'revolute' ? '⟳' : joint.type === 'slider' ? '↔' : '⌁'}</span><span class="joint-item-info"><strong>${escapeHtml(joint.partA.userData.name)} ↔ ${escapeHtml(joint.partB.userData.name)}</strong><span>${jointTypeName(joint.type)} · ${escapeHtml(joint.partA.userData.anchors[joint.anchorAIndex].label)} to ${escapeHtml(joint.partB.userData.anchors[joint.anchorBIndex].label)}</span><span class="joint-offset">Offset ${joint.offsets.map((value) => value.toFixed(1)).join(', ')} mm</span></span></button><button type="button" class="joint-remove" data-remove-joint="${joint.id}" title="Remove joint" aria-label="Remove joint">×</button></div>`).join('') : '<div class="joints-empty">No joints yet. Connect two parts to get started.</div>';
+  list.innerHTML = joints.length ? joints.map((joint) => `<div class="joint-item"><span class="joint-item-icon">${joint.type === 'revolute' ? '⟳' : joint.type === 'slider' ? '↔' : '⌁'}</span><div class="joint-item-info"><strong>${escapeHtml(joint.partA.userData.name)} ↔ ${escapeHtml(joint.partB.userData.name)}</strong><span>${jointTypeName(joint.type)} · ${escapeHtml(joint.partA.userData.anchors[joint.anchorAIndex].label)} to ${escapeHtml(joint.partB.userData.anchors[joint.anchorBIndex].label)}</span><span class="joint-offset">Offset ${joint.offsets.map((value) => value.toFixed(1)).join(', ')} mm</span></div><button class="joint-remove" data-remove-joint="${joint.id}" title="Remove joint" aria-label="Remove joint">×</button></div>`).join('') : '<div class="joints-empty">No joints yet. Connect two parts to get started.</div>';
   refreshJointMarkers();
 }
 
@@ -1765,16 +1714,11 @@ function refreshJointMarkers() {
   document.querySelector('#joint-total').textContent = String(joints.length);
 }
 document.querySelector('#joints-list').addEventListener('click', (event) => {
-  const removeButton = event.target.closest('[data-remove-joint]');
-  if (removeButton) {
-    const index = joints.findIndex((joint) => joint.id === removeButton.dataset.removeJoint);
-    if (index >= 0) joints.splice(index, 1);
-    renderJointList();
-    return;
-  }
-  const selectButton = event.target.closest('[data-select-joint]');
-  const joint = joints.find((item) => item.id === selectButton?.dataset.selectJoint);
-  if (joint) selectParts([joint.partA, joint.partB]);
+  const button = event.target.closest('[data-remove-joint]');
+  if (!button) return;
+  const index = joints.findIndex((joint) => joint.id === button.dataset.removeJoint);
+  if (index >= 0) joints.splice(index, 1);
+  renderJointList();
 });
 
 document.querySelector('#delete-part').addEventListener('click', () => {
@@ -2571,11 +2515,6 @@ function createSavedProject() {
       color: part.userData.color,
       massGrams: part.userData.massGrams ?? 0,
       dimensions: part.userData.dimensions,
-      transform: {
-        position: part.position.toArray(),
-        quaternion: part.quaternion.toArray(),
-        scale: part.scale.toArray(),
-      },
       anchors: part.userData.anchors.map((anchor) => ({
         label: anchor.label,
         position: anchor.position.toArray(),
@@ -2673,18 +2612,6 @@ function restoreProject(project) {
   for (const savedPart of project.parts) {
     if (!savedPart.object || !Array.isArray(savedPart.anchors)) throw new Error('A saved part is incomplete.');
     const part = objectLoader.parse(savedPart.object);
-    if (savedPart.transform) {
-      const { position, quaternion, scale } = savedPart.transform;
-      if (!Array.isArray(position) || position.length !== 3 || !position.every(Number.isFinite)
-        || !Array.isArray(quaternion) || quaternion.length !== 4 || !quaternion.every(Number.isFinite)
-        || !Array.isArray(scale) || scale.length !== 3 || !scale.every(Number.isFinite)) {
-        throw new Error('A saved part has an invalid transform.');
-      }
-      part.position.fromArray(position);
-      part.quaternion.fromArray(quaternion);
-      part.scale.fromArray(scale);
-      part.updateMatrixWorld(true);
-    }
     part.userData = {
       partId: savedPart.id,
       name: savedPart.name,
@@ -2729,14 +2656,6 @@ function restoreProject(project) {
       offsets: savedJoint.offsets,
       point: new THREE.Vector3(),
     });
-  }
-  const connectedPins = new Set();
-  for (const joint of joints) {
-    const pinBeamParts = getPinBeamJointParts(joint);
-    if (!pinBeamParts) continue;
-    const movingPart = connectedPins.has(pinBeamParts.pin) ? pinBeamParts.beam : pinBeamParts.pin;
-    connectedPins.add(pinBeamParts.pin);
-    alignPartToJoint(joint, movingPart);
   }
   document.querySelector('#empty-state').classList.toggle('hidden', parts.length > 0);
   rebuildMateMarkers();
