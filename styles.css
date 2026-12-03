@@ -235,12 +235,14 @@ kbd { font: 10px 'DM Sans', sans-serif; color: #929eae; background: #fff; border
 .joint-dialog .joints-list-section { margin: 0 0 2px; padding: 12px 14px 4px; border-top: 1px solid #edf0f4; }
 .joint-dialog .joints-list-section .joints-list { max-height: 180px; overflow-y: auto; }
 .joints-empty { padding: 11px 9px; border: 1px dashed #e6eaf0; border-radius: 6px; color: #9aa5b2; font-size: 9px; line-height: 1.5; text-align: center; }
-.joint-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 7px; margin-bottom: 5px; border: 1px solid #edf0f4; border-radius: 6px; }
+.joint-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 7px; margin-bottom: 5px; border: 1px solid #edf0f4; border-radius: 6px; }
+.joint-item-select { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 3px 0; border: 0; color: inherit; background: transparent; cursor: pointer; text-align: left; }
+.joint-item-select:focus-visible { outline: 2px solid #6478d7; outline-offset: 2px; border-radius: 3px; }
 .joint-item-icon { flex: 0 0 22px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; color: #6478d7; background: #eff1ff; font-size: 12px; }
 .joint-item-info { min-width: 0; flex: 1; }
 .joint-item-info strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #596779; font-size: 9px; font-weight: 600; }
 .joint-item-info span { display: block; margin-top: 3px; color: #9aa4b1; font-size: 8px; }
-.joint-remove { border: 0; background: transparent; color: #a2adba; cursor: pointer; font-size: 14px; }
+.joint-remove { flex: 0 0 auto; border: 0; background: transparent; color: #a2adba; cursor: pointer; font-size: 14px; }
 .joint-remove:hover { color: #d16464; }
 .toast { z-index: 5; position: fixed; left: 50%; bottom: 52px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; padding: 10px 14px; border: 1px solid #34445a; border-radius: 7px; color: #f4f6fa; background: #202c3d; box-shadow: 0 6px 20px #11182728; font-size: 11px; transition: opacity .2s, transform .2s; }
 .toast.visible { opacity: 1; transform: translate(-50%,0); }
