@@ -39,9 +39,9 @@ Export a design from Fusion 360 as **STEP** (`.step`/`.stp`) for solid CAD geome
 
 ## Assembly features
 
-- Export your design to a `.benchcad.json` file and import it later. Exports preserve imported geometry, exact part transforms, connectors, and joints; joints are re-linked on import and never re-solved.
+- Start from a project home screen, then save, reopen, rename, and delete multiple local projects. Saved projects preserve imported geometry, part transforms, connectors, and joints on this device.
 - Add starter Technic-style beams, pins, axles, a gear, an angular motor, and a hub from the parts library. Starter geometry is lightweight and approximate; import manufacturer or Fusion 360 CAD files for exact real-world part geometry.
-- Review assembly mass in the **Forces** workspace tab. Library parts have nominal gram weights; select an imported model in the Inspector to enter its weight in grams. The view shows gravity arrows and an estimated front/back center-of-mass offset. Weight values are included in design exports.
+- Review assembly mass in the **Forces** workspace tab. Library parts have nominal gram weights; select an imported model in the Inspector to enter its weight in grams. The view shows gravity arrows and an estimated front/back center-of-mass offset. Weight values are saved with projects and included in assembly metadata exports.
 - Rename and recolor selected parts in the Inspector; the updated names and colors carry through joint labels, copied parts, and assembly metadata export.
 - Built-in friction pins seat on their center plane when joined to beam holes. A second beam automatically uses the opposite pin side, keeping the beams face-to-face without clipping; optional X/Y/Z offsets still apply afterward.
 - Select parts with a thin yellow outline. Shift-click to select a group, then copy and paste the selected parts and their internal joints with Ctrl/Cmd+C and Ctrl/Cmd+V or the viewport toolbar.
