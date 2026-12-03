@@ -5,7 +5,6 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { restorePartTransform, serializePartTransform } from './project-transform.mjs';
 
 const PITCH = 8;
 const BEAM_THICKNESS = 7.8;
@@ -2516,7 +2515,6 @@ function createSavedProject() {
       color: part.userData.color,
       massGrams: part.userData.massGrams ?? 0,
       dimensions: part.userData.dimensions,
-      transform: serializePartTransform(part),
       anchors: part.userData.anchors.map((anchor) => ({
         label: anchor.label,
         position: anchor.position.toArray(),
@@ -2614,7 +2612,6 @@ function restoreProject(project) {
   for (const savedPart of project.parts) {
     if (!savedPart.object || !Array.isArray(savedPart.anchors)) throw new Error('A saved part is incomplete.');
     const part = objectLoader.parse(savedPart.object);
-    restorePartTransform(part, savedPart.transform);
     part.userData = {
       partId: savedPart.id,
       name: savedPart.name,
