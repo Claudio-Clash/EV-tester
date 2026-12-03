@@ -1,10 +1,10 @@
-# BenchCAD
+# Claudio's Lego Assembly
 
-BenchCAD is a robot assembly workspace for viewing Fusion 360 exports, arranging a starter set of Technic-style parts, aligning connector points with joints, and measuring distances on model surfaces.
+Claudio's Lego Assembly is a robot assembly workspace for viewing Fusion 360 exports, arranging a starter set of Technic-style parts, aligning connector points with joints, and measuring distances on model surfaces.
 
 ## Windows desktop app
 
-The Windows installer is named `BenchCAD-Setup-<version>.exe`. A version tag (`v*`) builds the installer and attaches it to a GitHub Release. You can also run the **Build BenchCAD for Windows** workflow manually and download the installer artifact from its run.
+The Windows installer is named `Claudios-Lego-Assembly-Setup-<version>.exe`. A version tag (`v*`) builds the installer and attaches it to a GitHub Release. You can also run the **Build Claudio's Lego Assembly for Windows** workflow manually and download the installer artifact from its run.
 
 To run from source, install Node.js 24 or later, then run:
 
@@ -39,13 +39,14 @@ Export a design from Fusion 360 as **STEP** (`.step`/`.stp`) for solid CAD geome
 
 ## Assembly features
 
-- Add starter Technic-style beams, pins, axles, a gear, an angular motor, and a hub from the parts library.
+- Start from a project home screen, then save, reopen, rename, and delete multiple local projects. Saved projects preserve imported geometry, part transforms, connectors, and joints on this device.
+- Add starter Technic-style beams, pins, axles, a gear, an angular motor, and a hub from the parts library. Starter geometry is lightweight and approximate; import manufacturer or Fusion 360 CAD files for exact real-world part geometry.
 - Rename and recolor selected parts in the Inspector; the updated names and colors carry through joint labels, copied parts, and assembly metadata export.
 - Built-in friction pins seat on their center plane when joined to beam holes. A second beam automatically uses the opposite pin side, keeping the beams face-to-face without clipping; optional X/Y/Z offsets still apply afterward.
 - Select parts with a thin yellow outline. Shift-click to select a group, then copy and paste the selected parts and their internal joints with Ctrl/Cmd+C and Ctrl/Cmd+V or the viewport toolbar.
-- Move and rotate selected parts with viewport gizmos or exact position/rotation fields. Enable adjustable grid snapping in the viewport toolbar to constrain movement and position entries to a chosen millimeter increment.
+- Move and rotate selected parts by dragging viewport gizmo handles or entering exact position (mm) and rotation (degrees) through the Exact dialog or Inspector fields. Enable adjustable grid snapping in the viewport toolbar to constrain movement and position entries to a chosen millimeter increment.
 - Parts are placed apart by default and cannot overlap during transforms, paste, or joint placement unless **Allow clipping** is enabled in the viewport toolbar.
-- Hover over circular features to reveal and select their centered mate connector; click any other model surface to place a custom connector. Connect them with fixed, revolute, slider, pin, or axle joints. Part A moves to Part B, with X/Y/Z offsets in part A's local frame. Joints establish an initial placement; they are not yet a persistent kinematic constraint solver.
+- Hover over circular features to reveal and select their centered mate connector; click any other model surface to place a custom connector. Each joint type has a short description in the joint selector. Connect parts with fixed, connector mate, revolute, slider, pin, or axle joints. Part A moves to Part B, with X/Y/Z offsets in part A's local frame. Connector mate keeps linked parts moving as one rigid group; other joint types currently establish initial placement only.
 - Measure between two points on visible geometry; distances are shown in millimeters.
 - Switch between light and dark workspace themes.
 - Capture presentation-ready 1080p, QHD, or 4K PNG images with a clean background and optional joint markers.

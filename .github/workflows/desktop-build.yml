@@ -1,4 +1,4 @@
-name: Build BenchCAD for Windows
+name: Build Claudio's Lego Assembly for Windows
 
 on:
   workflow_dispatch:
@@ -27,8 +27,8 @@ jobs:
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BenchCAD-Windows-Installer
-          path: release/BenchCAD-Setup-*.exe
+          name: Claudios-Lego-Assembly-Windows-Installer
+          path: release/Claudios-Lego-Assembly-Setup-*.exe
           if-no-files-found: error
 
   release:
@@ -41,9 +41,9 @@ jobs:
       - name: Download installer artifact
         uses: actions/download-artifact@v4
         with:
-          name: BenchCAD-Windows-Installer
+          name: Claudios-Lego-Assembly-Windows-Installer
           path: release
       - name: Attach installer to GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: release/BenchCAD-Setup-*.exe
+          files: release/Claudios-Lego-Assembly-Setup-*.exe

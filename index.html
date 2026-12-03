@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#111827" />
-    <title>BenchCAD - Robot Assembly Studio</title>
+    <title>Claudio's Lego Assembly - Robot Assembly Studio</title>
     <link rel="stylesheet" href="./styles.css" />
     <script type="importmap">
       {
@@ -17,19 +17,54 @@
     <script type="module" src="./app.js"></script>
   </head>
   <body>
-    <div class="app-shell">
+    <main class="home-screen" id="home-screen">
+      <header class="home-topbar">
+        <a class="brand" href="#" aria-label="Claudio's Lego Assembly home">
+          <span class="brand-mark">C</span>
+          <span>Claudio's Lego Assembly</span>
+        </a>
+        <button class="icon-button theme-toggle" id="home-theme-toggle" title="Switch to dark mode" aria-label="Switch to dark mode">☾</button>
+      </header>
+      <section class="home-content">
+        <div class="home-intro">
+          <p class="eyebrow">YOUR WORKSPACE</p>
+          <h1>Build something brilliant.</h1>
+          <p>Pick up where you left off, or start a new robot assembly.</p>
+          <button class="button button-primary home-new-project" id="new-project"><span class="button-icon">＋</span> New project</button>
+        </div>
+        <section class="saved-projects-section" aria-labelledby="saved-projects-title">
+          <div class="saved-projects-heading">
+            <div>
+              <p class="eyebrow">PROJECT LIBRARY</p>
+              <h2 id="saved-projects-title">Your projects</h2>
+            </div>
+            <span class="saved-project-count" id="saved-project-count">0 projects</span>
+          </div>
+          <div class="saved-projects-grid" id="saved-projects"></div>
+          <p class="home-error hidden" id="home-error" role="alert"></p>
+        </section>
+      </section>
+      <footer class="home-footer"><span class="footer-led"></span> Projects are saved on this device</footer>
+    </main>
+    <div class="app-shell hidden" id="app-shell">
       <header class="topbar">
-        <a class="brand" href="#" aria-label="BenchCAD home">
-          <span class="brand-mark">B</span>
-          <span>bench<span class="brand-light">cad</span></span>
+        <a class="brand" id="workspace-brand" href="#" aria-label="Claudio's Lego Assembly home">
+          <span class="brand-mark">C</span>
+          <span>Claudio's Lego Assembly</span>
         </a>
         <div class="project-name">
           <span class="project-dot"></span>
-          <span>Robot prototype</span>
+          <span id="current-project-name">New project</span>
           <span class="saved-label">Local project</span>
         </div>
         <div class="topbar-actions">
-          <button class="button button-quiet" id="save-project" title="Download assembly project">
+          <button class="button button-quiet" id="back-home" title="Save and return to project home">
+            <span class="button-icon">⌂</span> Home
+          </button>
+          <button class="button button-quiet" id="save-project" title="Save this project on this device">
+            <span class="button-icon">✓</span> Save
+          </button>
+          <button class="button button-quiet" id="export-project" title="Download assembly metadata">
             <span class="button-icon">↓</span> Export project
           </button>
           <button class="icon-button theme-toggle" id="theme-toggle" title="Switch to dark mode" aria-label="Switch to dark mode">☾</button>
@@ -83,6 +118,8 @@
               <button class="tool-button" id="measure-tool" title="Measure distance (M)" aria-label="Measure distance">↔<span>Measure</span></button>
               <button class="tool-button" id="move-tool" title="Move selected part (G)" aria-label="Move selected part" disabled>✥<span>Move</span></button>
               <button class="tool-button" id="rotate-tool" title="Rotate selected part (R)" aria-label="Rotate selected part" disabled>⟳<span>Rotate</span></button>
+              <button class="tool-button" id="exact-transform-open" title="Enter exact position in millimeters and rotation in degrees" aria-label="Enter exact position and rotation" disabled>±<span>Exact</span></button>
+              <button class="tool-button" id="open-joints" title="Open the joint builder" aria-label="Open the joint builder" aria-haspopup="dialog" aria-controls="joint-dialog" aria-expanded="false">⛓<span>Joints</span></button>
             </div>
             <div class="toolbar-divider"></div>
             <button class="tool-button compact" id="fit-view" title="Fit assembly in view" aria-label="Fit assembly in view">⛶</button>
@@ -199,58 +236,6 @@
               <p class="transform-hint">Use the viewport gizmo or enter exact values.</p>
             </section>
 
-            <section class="inspector-section joint-section">
-              <div class="joint-section-heading">
-                <div class="section-title"><span>CREATE JOINT</span><span class="joint-badge">2 parts</span></div>
-                <p class="section-description">Part A moves to Part B. Choose connectors and align their points.</p>
-              </div>
-              <label class="field-label" for="joint-type">Joint type</label>
-              <select id="joint-type" class="field-select">
-                <option value="fixed">Fixed</option>
-                <option value="revolute">Revolute</option>
-                <option value="slider">Slider</option>
-                <option value="pin">Technic pin</option>
-                <option value="axle">Technic axle</option>
-              </select>
-              <div class="joint-part-row">
-                <label class="joint-part">
-                  <span class="joint-part-title"><span class="part-letter">A</span><span>Part A</span></span>
-                  <select id="joint-part-a" class="field-select part-select" aria-label="First part"><option value="">Select part</option></select>
-                </label>
-                <span class="joint-link" aria-hidden="true">→</span>
-                <label class="joint-part">
-                  <span class="joint-part-title"><span class="part-letter part-letter-b">B</span><span>Part B</span></span>
-                  <select id="joint-part-b" class="field-select part-select" aria-label="Second part"><option value="">Select part</option></select>
-                </label>
-              </div>
-              <div class="joint-part-row connector-row">
-                <div class="connector-card">
-                  <label class="field-label" for="joint-anchor-a">Connector A</label>
-                  <select id="joint-anchor-a" class="field-select anchor-select"><option value="0">Origin</option></select>
-                  <button class="pick-connector" data-pick-connector="a" type="button">Pick in viewport</button>
-                </div>
-                <div class="connector-card">
-                  <label class="field-label" for="joint-anchor-b">Connector B</label>
-                  <select id="joint-anchor-b" class="field-select anchor-select"><option value="0">Origin</option></select>
-                  <button class="pick-connector" data-pick-connector="b" type="button">Pick in viewport</button>
-                </div>
-              </div>
-              <div class="offset-heading"><span class="field-label">Joint offset · part A frame (mm)</span><span class="offset-help" title="Offset is applied along part A's local X, Y, and Z axes after connector alignment.">?</span></div>
-              <div class="offset-grid">
-                <label><span>X</span><input id="offset-x" class="field-input offset-input" type="number" step="0.1" value="0" aria-label="Joint X offset in millimeters" /></label>
-                <label><span>Y</span><input id="offset-y" class="field-input offset-input" type="number" step="0.1" value="0" aria-label="Joint Y offset in millimeters" /></label>
-                <label><span>Z</span><input id="offset-z" class="field-input offset-input" type="number" step="0.1" value="0" aria-label="Joint Z offset in millimeters" /></label>
-              </div>
-              <button class="button button-joint" id="create-joint"><span>＋</span> Create joint</button>
-              <p class="joint-feedback hidden" id="joint-feedback"></p>
-            </section>
-
-            <section class="inspector-section joints-list-section">
-              <div class="section-title"><span>JOINTS</span><span class="section-count" id="joint-list-count">0</span></div>
-              <div id="joints-list" class="joints-list">
-                <div class="joints-empty">No joints yet. Connect two parts to get started.</div>
-              </div>
-            </section>
           </div>
           <div class="panel-footer">
             <span class="footer-led footer-led-blue"></span>
@@ -260,14 +245,77 @@
       </main>
       <input id="file-input" type="file" accept=".step,.stp,.stl,.obj,.3mf,.gltf,.glb" multiple hidden />
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
+      <dialog id="joint-dialog" class="joint-dialog" aria-labelledby="joint-dialog-title">
+        <div class="joint-dialog-heading" title="Drag this header to move the joint panel">
+          <div><p class="eyebrow">ASSEMBLY TOOLS</p><h2 id="joint-dialog-title">Joints</h2></div>
+          <button class="icon-button" id="close-joints" type="button" aria-label="Close joints">×</button>
+        </div>
+        <section class="inspector-section joint-section">
+          <div class="joint-section-heading">
+            <div class="section-title"><span>CREATE JOINT</span><span class="joint-badge">2 parts</span></div>
+            <p class="section-description">Part A moves to Part B. Connector mate locks connected parts together as a rigid group.</p>
+          </div>
+          <label class="field-label" for="joint-type">Joint type</label>
+          <select id="joint-type" class="field-select" title="Fixed: aligns the parts once; it does not constrain later movement.">
+            <option value="fixed">Fixed</option>
+            <option value="connector-mate">Connector mate</option>
+            <option value="revolute">Revolute</option>
+            <option value="slider">Slider</option>
+            <option value="pin">Technic pin</option>
+            <option value="axle">Technic axle</option>
+          </select>
+          <p class="joint-type-description" id="joint-type-description" aria-live="polite">Aligns the parts once; it does not constrain later movement.</p>
+          <div class="joint-highlight-legend" aria-label="Joint part highlight colors">
+            <span><i class="joint-highlight-a"></i>Part A · blue</span>
+            <span><i class="joint-highlight-b"></i>Part B · pink</span>
+          </div>
+          <div class="joint-part-row">
+            <label class="joint-part">
+              <span class="joint-part-title"><span class="part-letter">A</span><span>Part A</span></span>
+              <select id="joint-part-a" class="field-select part-select" aria-label="First part"><option value="">Select part</option></select>
+            </label>
+            <span class="joint-link" aria-hidden="true">→</span>
+            <label class="joint-part">
+              <span class="joint-part-title"><span class="part-letter part-letter-b">B</span><span>Part B</span></span>
+              <select id="joint-part-b" class="field-select part-select" aria-label="Second part"><option value="">Select part</option></select>
+            </label>
+          </div>
+          <div class="joint-part-row connector-row">
+            <div class="connector-card">
+              <label class="field-label" for="joint-anchor-a">Connector A</label>
+              <select id="joint-anchor-a" class="field-select anchor-select"><option value="0">Origin</option></select>
+              <button class="pick-connector" data-pick-connector="a" type="button">Pick in viewport</button>
+            </div>
+            <div class="connector-card">
+              <label class="field-label" for="joint-anchor-b">Connector B</label>
+              <select id="joint-anchor-b" class="field-select anchor-select"><option value="0">Origin</option></select>
+              <button class="pick-connector" data-pick-connector="b" type="button">Pick in viewport</button>
+            </div>
+          </div>
+          <div class="offset-heading"><span class="field-label">Joint offset · part A frame (mm)</span><span class="offset-help" title="Offset is applied along part A's local X, Y, and Z axes after connector alignment.">?</span></div>
+          <div class="offset-grid">
+            <label><span>X</span><input id="offset-x" class="field-input offset-input" type="number" step="0.1" value="0" aria-label="Joint X offset in millimeters" /></label>
+            <label><span>Y</span><input id="offset-y" class="field-input offset-input" type="number" step="0.1" value="0" aria-label="Joint Y offset in millimeters" /></label>
+            <label><span>Z</span><input id="offset-z" class="field-input offset-input" type="number" step="0.1" value="0" aria-label="Joint Z offset in millimeters" /></label>
+          </div>
+          <button class="button button-joint" id="create-joint"><span>＋</span> Create joint</button>
+          <p class="joint-feedback hidden" id="joint-feedback"></p>
+        </section>
+        <section class="inspector-section joints-list-section">
+          <div class="section-title"><span>JOINTS</span><span class="section-count" id="joint-list-count">0</span></div>
+          <div id="joints-list" class="joints-list">
+            <div class="joints-empty">No joints yet. Connect two parts to get started.</div>
+          </div>
+        </section>
+      </dialog>
       <dialog id="help-dialog" class="help-dialog">
         <form method="dialog">
           <div class="dialog-heading"><div><p class="eyebrow">QUICK START</p><h2>Bring your robot to life</h2></div><button class="icon-button" aria-label="Close">×</button></div>
           <div class="help-content">
             <p><strong>Import from Fusion 360</strong><br />Export designs as STEP (.step/.stp) for solid CAD, or STL/OBJ/3MF for mesh files. Native .f3d files are not supported; export a neutral format from Fusion first.</p>
             <p><strong>Build with Technic parts</strong><br />Pick a part in the library to add it. Built-in friction pins seat automatically in beam holes, and a second beam is placed on the other side of the pin to avoid overlap. Joint offsets remain available for fine adjustment. The starter library uses the LEGO Technic 8 mm hole grid and nominal component dimensions. It is not a complete catalog, and fit-critical dimensions should be checked against the real part.</p>
-            <p><strong>Connect and measure</strong><br />Part A moves to Part B when you create a joint. While picking a connector, hover a circular feature to reveal its center marker and click to use it; click another surface to add a custom connector. Set a joint offset in part A's local frame. Parts cannot clip unless Allow clipping is enabled. Choose Measure and click any two points to read their distance.</p>
-            <p><strong>Move and capture</strong><br />Selected parts have a thin yellow outline. Rename or recolor the selected part in the Inspector, then use the move/rotate gizmos or enter exact transforms there. Enable Snap in the viewport toolbar to constrain movement to an adjustable millimeter increment. Shift-click parts to select a group, then copy and paste it with the Inspector buttons or keyboard shortcuts. Capture exports a clean high-resolution image without workspace overlays.</p>
+            <p><strong>Connect and measure</strong><br />Open Joints from the viewport toolbar to select parts, choose a joint type, and manage created joints. Part A is outlined blue and Part B pink in the viewport. Part A moves to Part B when you create a joint. Connector mate keeps connected parts locked together so moving one moves the whole rigid group. While picking a connector, hover a circular feature to reveal its center marker and click to use it; click another surface to add a custom connector. Set a joint offset in part A's local frame. Parts cannot clip unless Allow clipping is enabled. Choose Measure and click any two points to read their distance.</p>
+            <p><strong>Move and capture</strong><br />Selected parts have a thin yellow outline. Drag an axis handle on the move/rotate gizmo, or enter exact position in millimeters and rotation in degrees with the Exact button or Inspector fields. Enable Snap in the viewport toolbar to constrain movement to an adjustable millimeter increment. Shift-click parts to select a group, then copy and paste it with the Inspector buttons or keyboard shortcuts. Capture exports a clean high-resolution image without workspace overlays.</p>
             <p class="help-shortcuts"><kbd>V</kbd> Select &nbsp; <kbd>M</kbd> Measure &nbsp; <kbd>G</kbd> Move &nbsp; <kbd>R</kbd> Rotate &nbsp; <kbd>Shift-click</kbd> Multi-select &nbsp; <kbd>Ctrl/Cmd+C</kbd> Copy &nbsp; <kbd>Ctrl/Cmd+V</kbd> Paste &nbsp; <kbd>Esc</kbd> Cancel tool</p>
           </div>
           <button class="button button-primary dialog-done">Got it</button>
@@ -295,6 +343,44 @@
           <button class="button button-primary dialog-done" id="capture-download" type="button">Download PNG</button>
         </form>
       </dialog>
+      <dialog id="exact-transform-dialog" class="help-dialog exact-transform-dialog">
+        <form id="exact-transform-form" method="dialog">
+          <div class="dialog-heading">
+            <div><p class="eyebrow">PRECISE TRANSFORM</p><h2>Enter measurements</h2></div>
+            <button class="icon-button" type="button" id="exact-transform-close" aria-label="Close">×</button>
+          </div>
+          <p class="exact-transform-description">Set the selected part’s position in millimeters and rotation in degrees.</p>
+          <section class="exact-transform-section">
+            <h3>Position <span>(mm)</span></h3>
+            <div class="transform-grid">
+              <label>X position<input class="field-input exact-transform-input" data-transform-kind="position" data-transform-axis="x" type="number" step="any" aria-label="Exact X position in millimeters" /></label>
+              <label>Y position<input class="field-input exact-transform-input" data-transform-kind="position" data-transform-axis="y" type="number" step="any" aria-label="Exact Y position in millimeters" /></label>
+              <label>Z position<input class="field-input exact-transform-input" data-transform-kind="position" data-transform-axis="z" type="number" step="any" aria-label="Exact Z position in millimeters" /></label>
+            </div>
+          </section>
+          <section class="exact-transform-section">
+            <h3>Rotation <span>(degrees)</span></h3>
+            <div class="transform-grid">
+              <label>X rotation<input class="field-input exact-transform-input" data-transform-kind="rotation" data-transform-axis="x" type="number" step="any" aria-label="Exact X rotation in degrees" /></label>
+              <label>Y rotation<input class="field-input exact-transform-input" data-transform-kind="rotation" data-transform-axis="y" type="number" step="any" aria-label="Exact Y rotation in degrees" /></label>
+              <label>Z rotation<input class="field-input exact-transform-input" data-transform-kind="rotation" data-transform-axis="z" type="number" step="any" aria-label="Exact Z rotation in degrees" /></label>
+            </div>
+          </section>
+          <button class="button button-primary dialog-done" type="submit">Apply measurements</button>
+        </form>
+      </dialog>
     </div>
+    <dialog id="project-dialog" class="help-dialog project-dialog">
+      <form id="project-form" method="dialog">
+        <div class="dialog-heading">
+          <div><p class="eyebrow" id="project-dialog-eyebrow">NEW PROJECT</p><h2 id="project-dialog-title">Name your project</h2></div>
+          <button class="icon-button" type="button" id="project-dialog-close" aria-label="Close">×</button>
+        </div>
+        <label class="project-name-field">Project name
+          <input class="field-input" id="project-name-input" type="text" maxlength="80" required autocomplete="off" />
+        </label>
+        <button class="button button-primary dialog-done" id="project-dialog-submit" type="submit">Create project</button>
+      </form>
+    </dialog>
   </body>
 </html>
