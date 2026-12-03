@@ -5,21 +5,16 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { PROJECT_VERSION, SUPPORTED_VERSIONS, applyTransform, restoreJoint, serializeJoint, serializeTransform } from './project-model.mjs';
+import { DESIGN_FORMAT, PROJECT_VERSION, applyTransform, parseDesign, restoreJoint, serializeJoint, serializeTransform } from './project-model.mjs';
 
 const PITCH = 8;
 const BEAM_THICKNESS = 7.8;
 const PICK_PART_OPTION = '__pick_part__';
-const PROJECT_DB_NAME = 'benchcad-projects';
-const PROJECT_DB_VERSION = 1;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#f1f3f7');
 const savedTheme = localStorage.getItem('benchcad-theme');
 document.documentElement.dataset.theme = savedTheme === 'dark' ? 'dark' : 'light';
-let currentProjectId = null;
 let currentProjectName = '';
-let projectDialogMode = 'create';
-let projectDatabasePromise;
 const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100000);
 camera.position.set(145, 130, 180);
 
@@ -2391,103 +2386,6 @@ viewport.addEventListener('drop', (event) => {
   loadFiles(event.dataTransfer.files);
 });
 
-function buildAssemblyData() {
-  return {
-    format: 'BenchCAD assembly',
-    version: 1,
-    units: 'mm',
-    parts: parts.map((part) => ({
-      id: part.userData.partId,
-      name: part.userData.name,
-      source: part.userData.source,
-      kind: part.userData.kind,
-      color: part.userData.color,
-      massGrams: part.userData.massGrams ?? 0,
-      dimensions: part.userData.dimensions,
-      position: part.position.toArray(),
-      rotationDegrees: [part.rotation.x,part.rotation.y,part.rotation.z].map((value) => Number(THREE.MathUtils.radToDeg(value).toFixed(3))),
-      anchors: part.userData.anchors.map((anchor) => ({
-        label: anchor.label,
-        position: anchor.position.toArray(),
-        axis: anchor.axis.toArray(),
-        custom: Boolean(anchor.custom),
-      })),
-    })),
-    joints: joints.map((joint) => ({
-      type: joint.type,
-      partA: joint.partA.userData.partId,
-      partB: joint.partB.userData.partId,
-      connectorA: joint.anchorAIndex,
-      connectorB: joint.anchorBIndex,
-      offsetFrame: 'part-a-local',
-      offset: joint.offsets,
-    })),
-    note: 'Assembly metadata only. Imported source CAD files are not embedded.',
-  };
-}
-
-function openProjectDatabase() {
-  if (!projectDatabasePromise) {
-    projectDatabasePromise = new Promise((resolve, reject) => {
-      const request = indexedDB.open(PROJECT_DB_NAME, PROJECT_DB_VERSION);
-      request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains('projects')) {
-          request.result.createObjectStore('projects', { keyPath: 'id' });
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error || new Error('Could not open the project library.'));
-    });
-  }
-  return projectDatabasePromise;
-}
-
-function waitForTransaction(transaction) {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = resolve;
-    transaction.onabort = () => reject(transaction.error || new Error('The project could not be saved.'));
-    transaction.onerror = () => reject(transaction.error || new Error('The project could not be saved.'));
-  });
-}
-
-async function getProject(id) {
-  const database = await openProjectDatabase();
-  const transaction = database.transaction('projects', 'readonly');
-  const request = transaction.objectStore('projects').get(id);
-  const result = await new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Could not read the saved project.'));
-  });
-  await waitForTransaction(transaction);
-  return result;
-}
-
-async function getProjects() {
-  const database = await openProjectDatabase();
-  const transaction = database.transaction('projects', 'readonly');
-  const request = transaction.objectStore('projects').getAll();
-  const result = await new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Could not read saved projects.'));
-  });
-  await waitForTransaction(transaction);
-  return result.sort((first, second) => second.updatedAt - first.updatedAt);
-}
-
-async function putProject(project) {
-  const database = await openProjectDatabase();
-  const transaction = database.transaction('projects', 'readwrite');
-  transaction.objectStore('projects').put(project);
-  await waitForTransaction(transaction);
-}
-
-async function deleteProject(id) {
-  const database = await openProjectDatabase();
-  const transaction = database.transaction('projects', 'readwrite');
-  transaction.objectStore('projects').delete(id);
-  await waitForTransaction(transaction);
-}
-
 function serializePartObject(part) {
   part.updateMatrixWorld(true);
   const originalUserData = [];
@@ -2502,11 +2400,11 @@ function serializePartObject(part) {
   }
 }
 
-function createSavedProject() {
+function createDesignFile() {
   return {
-    id: currentProjectId,
+    format: DESIGN_FORMAT,
     name: currentProjectName,
-    updatedAt: Date.now(),
+    exportedAt: new Date().toISOString(),
     version: PROJECT_VERSION,
     parts: parts.map((part) => ({
       id: part.userData.partId,
@@ -2530,13 +2428,6 @@ function createSavedProject() {
   };
 }
 
-async function saveCurrentProject() {
-  if (!currentProjectId || !currentProjectName) throw new Error('Create a project before saving.');
-  const project = createSavedProject();
-  await putProject(project);
-  return project;
-}
-
 function updateCurrentProjectName(name) {
   currentProjectName = name;
   document.querySelector('#current-project-name').textContent = name;
@@ -2555,49 +2446,20 @@ function showHomeError(message) {
   error.classList.remove('hidden');
 }
 
-async function refreshHome() {
-  const container = document.querySelector('#saved-projects');
-  const error = document.querySelector('#home-error');
-  error.classList.add('hidden');
-  try {
-    const savedProjects = await getProjects();
-    document.querySelector('#saved-project-count').textContent = `${savedProjects.length} ${savedProjects.length === 1 ? 'project' : 'projects'}`;
-    container.innerHTML = savedProjects.length ? savedProjects.map((project) => {
-      const date = new Date(project.updatedAt);
-      const updated = Number.isNaN(date.getTime()) ? 'Recently saved' : `Edited ${new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date)}`;
-      const partCount = Array.isArray(project.parts) ? project.parts.length : 0;
-      return `<article class="saved-project-card">
-        <div class="project-card-art"><span class="project-card-grid"></span><span class="project-card-cube">B</span></div>
-        <div class="project-card-content">
-          <div class="project-card-title"><h3>${escapeHtml(project.name || 'Untitled project')}</h3><span>${partCount} ${partCount === 1 ? 'part' : 'parts'}</span></div>
-          <p>${updated}</p>
-          <div class="project-card-actions">
-            <button class="button button-primary" data-open-project="${escapeHtml(project.id)}">Open project</button>
-            <button class="icon-button" data-rename-project="${escapeHtml(project.id)}" aria-label="Rename ${escapeHtml(project.name || 'project')}" title="Rename project">✎</button>
-            <button class="icon-button project-delete" data-delete-project="${escapeHtml(project.id)}" aria-label="Delete ${escapeHtml(project.name || 'project')}" title="Delete project">×</button>
-          </div>
-        </div>
-      </article>`;
-    }).join('') : '<div class="projects-empty"><span class="empty-project-icon">▦</span><strong>No saved projects yet</strong><span>Your assemblies will appear here after you save them.</span></div>';
-  } catch (error) {
-    showHomeError(`Could not load your saved projects: ${error.message}`);
-  }
+function exportDesign() {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(createDesignFile())], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${currentProjectName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'design'}.benchcad.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-async function openSavedProject(id) {
-  try {
-    const project = await getProject(id);
-    if (!project) throw new Error('This project is no longer in the library.');
-    if (!SUPPORTED_VERSIONS.includes(project.version) || !Array.isArray(project.parts) || !Array.isArray(project.joints)) {
-      throw new Error('This saved project uses an unsupported format.');
-    }
-    restoreProject(project);
-    currentProjectId = project.id;
-    updateCurrentProjectName(project.name || 'Untitled project');
-    showWorkspace();
-  } catch (error) {
-    showHomeError(`Could not open this project: ${error.message}`);
-  }
+async function importDesignFile(file) {
+  const design = parseDesign(await file.text());
+  restoreProject(design);
+  updateCurrentProjectName(design.name || file.name.replace(/(\.benchcad)?\.json$/i, '') || 'Imported design');
+  showWorkspace();
 }
 
 function restoreProject(project) {
@@ -2675,109 +2537,59 @@ function clearCurrentAssembly() {
   document.querySelector('#empty-state').classList.remove('hidden');
 }
 
-function showProjectDialog(mode, project = null) {
-  projectDialogMode = mode;
+document.querySelector('#new-project').addEventListener('click', () => {
   const dialog = document.querySelector('#project-dialog');
-  const input = document.querySelector('#project-name-input');
-  const isRename = mode === 'rename';
-  document.querySelector('#project-dialog-eyebrow').textContent = isRename ? 'RENAME PROJECT' : 'NEW PROJECT';
-  document.querySelector('#project-dialog-title').textContent = isRename ? 'Update project name' : 'Name your project';
-  document.querySelector('#project-dialog-submit').textContent = isRename ? 'Save name' : 'Create project';
-  input.value = project?.name || '';
-  dialog.dataset.projectId = project?.id || '';
+  document.querySelector('#project-name-input').value = '';
   dialog.showModal();
-  input.focus();
-}
-
-document.querySelector('#new-project').addEventListener('click', () => showProjectDialog('create'));
+  document.querySelector('#project-name-input').focus();
+});
 document.querySelector('#project-dialog-close').addEventListener('click', () => document.querySelector('#project-dialog').close());
-document.querySelector('#project-form').addEventListener('submit', async (event) => {
+document.querySelector('#project-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const name = document.querySelector('#project-name-input').value.trim();
   if (!name) return;
-  const dialog = document.querySelector('#project-dialog');
+  clearCurrentAssembly();
+  updateCurrentProjectName(name);
+  document.querySelector('#project-dialog').close();
+  showWorkspace();
+});
+
+const designFileInput = document.querySelector('#design-file-input');
+for (const id of ['#import-design-home', '#import-design']) {
+  document.querySelector(id).addEventListener('click', () => designFileInput.click());
+}
+designFileInput.addEventListener('change', async () => {
+  const [file] = designFileInput.files;
+  designFileInput.value = '';
+  if (!file) return;
+  const workspaceOpen = !document.querySelector('#app-shell').classList.contains('hidden');
+  if (workspaceOpen && parts.length && !window.confirm('Importing a design replaces the current assembly. Export it first if you want to keep it. Continue?')) return;
   try {
-    if (projectDialogMode === 'rename') {
-      const project = await getProject(dialog.dataset.projectId);
-      if (!project) throw new Error('This project is no longer in the library.');
-      project.name = name;
-      project.updatedAt = Date.now();
-      await putProject(project);
-      if (currentProjectId === project.id) updateCurrentProjectName(name);
-      dialog.close();
-      await refreshHome();
-      return;
-    }
+    await importDesignFile(file);
+    showToast('Design imported');
+  } catch (error) {
     clearCurrentAssembly();
-    currentProjectId = crypto.randomUUID();
-    updateCurrentProjectName(name);
-    dialog.close();
-    showWorkspace();
-  } catch (error) {
-    showHomeError(`Could not update the project: ${error.message}`);
+    if (workspaceOpen) showToast(`Could not import design: ${error.message}`);
+    else showHomeError(`Could not import design: ${error.message}`);
   }
 });
 
-document.querySelector('#saved-projects').addEventListener('click', async (event) => {
-  const openButton = event.target.closest('[data-open-project]');
-  const renameButton = event.target.closest('[data-rename-project]');
-  const deleteButton = event.target.closest('[data-delete-project]');
-  if (openButton) {
-    await openSavedProject(openButton.dataset.openProject);
-  } else if (renameButton) {
-    try {
-      const project = await getProject(renameButton.dataset.renameProject);
-      if (!project) throw new Error('This project is no longer in the library.');
-      showProjectDialog('rename', project);
-    } catch (error) {
-      showHomeError(`Could not rename this project: ${error.message}`);
-    }
-  } else if (deleteButton) {
-    const projectId = deleteButton.dataset.deleteProject;
-    if (!window.confirm('Delete this saved project? This cannot be undone.')) return;
-    try {
-      await deleteProject(projectId);
-      await refreshHome();
-    } catch (error) {
-      showHomeError(`Could not delete this project: ${error.message}`);
-    }
-  }
+document.querySelector('#export-project').addEventListener('click', () => {
+  exportDesign();
+  showToast('Design exported');
 });
 
-document.querySelector('#save-project').addEventListener('click', async () => {
-  try {
-    await saveCurrentProject();
-    showToast('Project saved on this device');
-  } catch (error) {
-    showToast(`Could not save project: ${error.message}`);
-  }
-});
-
-document.querySelector('#back-home').addEventListener('click', async () => {
-  try {
-    await saveCurrentProject();
-    document.querySelector('#app-shell').classList.add('hidden');
-    document.querySelector('#home-screen').classList.remove('hidden');
-    await refreshHome();
-  } catch (error) {
-    showToast(`Could not save project: ${error.message}`);
-  }
+document.querySelector('#back-home').addEventListener('click', () => {
+  if (parts.length && !window.confirm('Return home? Anything not exported will be lost.')) return;
+  clearCurrentAssembly();
+  document.querySelector('#home-error').classList.add('hidden');
+  document.querySelector('#app-shell').classList.add('hidden');
+  document.querySelector('#home-screen').classList.remove('hidden');
 });
 
 document.querySelector('#workspace-brand').addEventListener('click', (event) => {
   event.preventDefault();
   document.querySelector('#back-home').click();
-});
-
-document.querySelector('#export-project').addEventListener('click', () => {
-  const data = buildAssemblyData();
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${currentProjectName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'benchcad-project'}.benchcad.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-  showToast('Assembly metadata exported');
 });
 
 document.querySelector('#help-button').addEventListener('click', () => document.querySelector('#help-dialog').showModal());
@@ -2814,5 +2626,4 @@ function animate() {
   controls.update();
   renderer.render(scene, camera);
 }
-refreshHome();
 animate();

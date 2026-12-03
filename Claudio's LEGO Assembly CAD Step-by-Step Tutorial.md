@@ -88,11 +88,11 @@ The Joint tool builds the assembly and is the most important tool in the app. Th
 3. Open the properties panel and set the model's **weight** in grams. Imported models are the only ones with an editable weight.
 4. Use **Pick in viewport** in the Joint tool to define connection points on the imported model.
 
-**Save and export**
+**Export and import**
 
-1. The app auto-saves, but save often anyway with the **Save** button.
-2. Return to the home page to reopen, rename or delete projects (deleting shows a warning), or to start a new one.
-3. You can also export a project as **JSON**. It is a plain-text description of everything in the scene, mainly useful for developers.
+1. The app does not save automatically. Click **Export design** to download your design as a file (`.benchcad.json`).
+2. Click **Import design** (in the workspace or on the home page) and pick that file to continue later. Importing replaces the current assembly.
+3. Going Home clears the workspace, so export first.
 
 ## Part 6: Check balance with the Forces tab
 

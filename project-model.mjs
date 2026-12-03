@@ -131,3 +131,19 @@ export function restoreJoint(savedJoint, partsById, createPoint) {
     point: createPoint(),
   };
 }
+
+export const DESIGN_FORMAT = 'benchcad-design';
+
+export function parseDesign(text) {
+  let design;
+  try {
+    design = JSON.parse(text);
+  } catch {
+    throw new Error('The file is not valid JSON.');
+  }
+  if (!design || typeof design !== 'object') throw new Error('The file is not a design export.');
+  if (design.format !== undefined && design.format !== DESIGN_FORMAT) throw new Error('The file is not a design export.');
+  if (!SUPPORTED_VERSIONS.includes(design.version)) throw new Error('This design uses an unsupported version.');
+  if (!Array.isArray(design.parts) || !Array.isArray(design.joints)) throw new Error('The design file is missing its parts or joints.');
+  return design;
+}
