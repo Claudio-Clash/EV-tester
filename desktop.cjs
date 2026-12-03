@@ -71,7 +71,7 @@ async function startLocalServer() {
       response.end(request.method === 'HEAD' ? undefined : content);
     }).catch((error) => {
       console.error(`Could not serve ${file[0]}:`, error);
-      response.writeHead(500).end('Could not load BenchCAD.');
+      response.writeHead(500).end("Could not load Claudio's Lego Assembly.");
     });
   });
 
@@ -85,7 +85,7 @@ async function startLocalServer() {
   const address = server.address();
   if (!address || typeof address === 'string') {
     server.close();
-    throw new Error('Could not determine the BenchCAD server address.');
+    throw new Error("Could not determine Claudio's Lego Assembly server address.");
   }
 
   await writeFile(portFile, String(address.port), 'utf8');
@@ -126,7 +126,7 @@ if (app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     if (process.platform === 'win32') {
-      app.setAppUserModelId('com.claudioclash.benchcad');
+      app.setAppUserModelId('com.claudioclash.legoassembly');
     }
 
     const origin = await startLocalServer();
@@ -135,13 +135,13 @@ if (app.requestSingleInstanceLock()) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createMainWindow(origin).catch((error) => {
-          console.error('Could not reopen BenchCAD:', error);
+          console.error("Could not reopen Claudio's Lego Assembly:", error);
           app.quit();
         });
       }
     });
   }).catch((error) => {
-    console.error('Could not start BenchCAD:', error);
+    console.error("Could not start Claudio's Lego Assembly:", error);
     app.quit();
   });
 } else {

@@ -1,8 +1,8 @@
 {
-  "name": "benchcad",
+  "name": "claudios-lego-assembly",
   "version": "0.1.0",
   "private": true,
-  "description": "Desktop robot assembly workspace",
+  "description": "Claudio's Lego Assembly desktop workspace",
   "repository": {
     "type": "git",
     "url": "https://github.com/Claudio-Clash/EV-tester.git"
@@ -28,8 +28,8 @@
     }
   },
   "build": {
-    "appId": "com.claudioclash.benchcad",
-    "productName": "BenchCAD",
+    "appId": "com.claudioclash.legoassembly",
+    "productName": "Claudio's Lego Assembly",
     "files": [
       "desktop.cjs",
       "index.html",
@@ -43,14 +43,14 @@
     },
     "win": {
       "target": "nsis",
-      "artifactName": "BenchCAD-Setup-${version}.${ext}"
+      "artifactName": "Claudios-Lego-Assembly-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "BenchCAD"
+      "shortcutName": "Claudio's Lego Assembly"
     }
   }
 }
