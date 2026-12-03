@@ -41,6 +41,7 @@ Export a design from Fusion 360 as **STEP** (`.step`/`.stp`) for solid CAD geome
 
 - Start from a project home screen, then save, reopen, rename, and delete multiple local projects. Saved projects preserve imported geometry, part transforms, connectors, and joints on this device.
 - Add starter Technic-style beams, pins, axles, a gear, an angular motor, and a hub from the parts library. Starter geometry is lightweight and approximate; import manufacturer or Fusion 360 CAD files for exact real-world part geometry.
+- Review assembly mass in the **Forces** workspace tab. Library parts have nominal gram weights; select an imported model in the Inspector to enter its weight in grams. The view shows gravity arrows and an estimated front/back center-of-mass offset. Weight values are saved with projects and included in assembly metadata exports.
 - Rename and recolor selected parts in the Inspector; the updated names and colors carry through joint labels, copied parts, and assembly metadata export.
 - Built-in friction pins seat on their center plane when joined to beam holes. A second beam automatically uses the opposite pin side, keeping the beams face-to-face without clipping; optional X/Y/Z offsets still apply afterward.
 - Select parts with a thin yellow outline. Shift-click to select a group, then copy and paste the selected parts and their internal joints with Ctrl/Cmd+C and Ctrl/Cmd+V or the viewport toolbar.
@@ -52,8 +53,10 @@ Export a design from Fusion 360 as **STEP** (`.step`/`.stp`) for solid CAD geome
 - Capture presentation-ready 1080p, QHD, or 4K PNG images with a clean background and optional joint markers.
 - Download assembly metadata JSON. It records parts, mate points, transforms, and joint offsets; imported CAD geometry itself is not embedded.
 
-## Dimension scope
+## Dimension and weight scope
 
 Beam geometry follows the nominal 8 mm Technic hole pitch; beams use 4.8 mm nominal holes and 7.8 mm thickness. Library entries for motors and hubs are simplified visual envelopes, not manufacturer CAD models. This starter library is not an exhaustive catalog of every Technic component. Check fit-critical dimensions against the physical LEGO part and treat imported CAD as the source of truth.
+
+Library weights are approximate nominal estimates for the modeled part types, not verified weights for every LEGO element or variant. Imported models default to 0 g until a weight is entered. The forces view treats each part's mass as uniformly distributed over its model bounds and estimates front/back balance along +Z; it does not simulate support geometry, joints, or actual tipping.
 
 STL, OBJ, and 3MF are interpreted in millimeters; glTF/GLB geometry is converted from its standard meter units to millimeters. STEP imports request millimeter units from the browser CAD importer. Confirm exports with unknown units before relying on measurements.
