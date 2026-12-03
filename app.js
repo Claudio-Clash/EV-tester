@@ -5,6 +5,7 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { PROJECT_VERSION, SUPPORTED_VERSIONS, applyTransform, restoreJoint, serializeJoint, serializeTransform } from './project-model.mjs';
 
 const PITCH = 8;
 const BEAM_THICKNESS = 7.8;
@@ -2488,6 +2489,7 @@ async function deleteProject(id) {
 }
 
 function serializePartObject(part) {
+  part.updateMatrixWorld(true);
   const originalUserData = [];
   part.traverse((object) => {
     originalUserData.push([object, object.userData]);
@@ -2505,7 +2507,7 @@ function createSavedProject() {
     id: currentProjectId,
     name: currentProjectName,
     updatedAt: Date.now(),
-    version: 1,
+    version: PROJECT_VERSION,
     parts: parts.map((part) => ({
       id: part.userData.partId,
       name: part.userData.name,
@@ -2515,6 +2517,7 @@ function createSavedProject() {
       color: part.userData.color,
       massGrams: part.userData.massGrams ?? 0,
       dimensions: part.userData.dimensions,
+      transform: serializeTransform(part),
       anchors: part.userData.anchors.map((anchor) => ({
         label: anchor.label,
         position: anchor.position.toArray(),
@@ -2523,15 +2526,7 @@ function createSavedProject() {
       })),
       object: serializePartObject(part),
     })),
-    joints: joints.map((joint) => ({
-      id: joint.id,
-      type: joint.type,
-      partA: joint.partA.userData.partId,
-      partB: joint.partB.userData.partId,
-      anchorAIndex: joint.anchorAIndex,
-      anchorBIndex: joint.anchorBIndex,
-      offsets: joint.offsets,
-    })),
+    joints: joints.map(serializeJoint),
   };
 }
 
@@ -2593,7 +2588,7 @@ async function openSavedProject(id) {
   try {
     const project = await getProject(id);
     if (!project) throw new Error('This project is no longer in the library.');
-    if (project.version !== 1 || !Array.isArray(project.parts) || !Array.isArray(project.joints)) {
+    if (!SUPPORTED_VERSIONS.includes(project.version) || !Array.isArray(project.parts) || !Array.isArray(project.joints)) {
       throw new Error('This saved project uses an unsupported format.');
     }
     restoreProject(project);
@@ -2612,6 +2607,7 @@ function restoreProject(project) {
   for (const savedPart of project.parts) {
     if (!savedPart.object || !Array.isArray(savedPart.anchors)) throw new Error('A saved part is incomplete.');
     const part = objectLoader.parse(savedPart.object);
+    applyTransform(part, savedPart.transform);
     part.userData = {
       partId: savedPart.id,
       name: savedPart.name,
@@ -2641,21 +2637,9 @@ function restoreProject(project) {
     partsById.set(savedPart.id, part);
   }
   for (const savedJoint of project.joints) {
-    const partA = partsById.get(savedJoint.partA);
-    const partB = partsById.get(savedJoint.partB);
-    if (!partA || !partB || !partA.userData.anchors[savedJoint.anchorAIndex] || !partB.userData.anchors[savedJoint.anchorBIndex]) {
-      throw new Error('A saved joint references a missing part or connector.');
-    }
-    joints.push({
-      id: savedJoint.id || crypto.randomUUID(),
-      type: savedJoint.type,
-      partA,
-      partB,
-      anchorAIndex: savedJoint.anchorAIndex,
-      anchorBIndex: savedJoint.anchorBIndex,
-      offsets: savedJoint.offsets,
-      point: new THREE.Vector3(),
-    });
+    const joint = restoreJoint(savedJoint, partsById, () => new THREE.Vector3());
+    joint.id = joint.id || crypto.randomUUID();
+    joints.push(joint);
   }
   document.querySelector('#empty-state').classList.toggle('hidden', parts.length > 0);
   rebuildMateMarkers();
