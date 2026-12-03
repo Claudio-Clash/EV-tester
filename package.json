@@ -13,11 +13,13 @@
   },
   "scripts": {
     "start": "electron .",
-    "package:win": "electron-builder --win nsis --publish never"
+    "package:win": "electron-builder --win nsis --publish never",
+    "test": "node --test test/"
   },
   "devDependencies": {
     "electron": "^45.5.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "three": "^0.170.0"
   },
   "overrides": {
     "app-builder-lib": {
@@ -36,6 +38,7 @@
       "app.js",
       "styles.css",
       "README.md",
+      "project-model.mjs",
       "package.json"
     ],
     "directories": {
