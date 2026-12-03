@@ -113,6 +113,11 @@
 
         <section class="viewport-panel" aria-label="3D assembly workspace">
           <div class="viewport-toolbar">
+            <div class="workspace-tabs" role="tablist" aria-label="Workspace view">
+              <button class="workspace-tab active" id="editor-view-tab" role="tab" aria-selected="true">Editor</button>
+              <button class="workspace-tab" id="forces-view-tab" role="tab" aria-selected="false">Forces</button>
+            </div>
+            <div class="toolbar-divider workspace-tab-divider"></div>
             <div class="tool-group">
               <button class="tool-button active" id="select-tool" title="Select parts (V)" aria-label="Select parts">↖<span>Select</span></button>
               <button class="tool-button" id="measure-tool" title="Measure distance (M)" aria-label="Measure distance">↔<span>Measure</span></button>
@@ -157,6 +162,23 @@
               <span>STEP, STL, OBJ, 3MF, GLTF</span>
             </div>
             <div class="measure-hint hidden" id="measure-hint">Click two points on a part to measure <button id="clear-measure">Clear</button></div>
+            <section class="forces-analysis hidden" id="forces-analysis" aria-live="polite">
+              <div class="forces-analysis-header">
+                <div><p class="eyebrow">MASS ANALYSIS</p><h2>Weight distribution</h2></div>
+                <span class="forces-total"><strong id="forces-total-weight">0</strong><small>g total</small></span>
+              </div>
+              <div class="forces-balance">
+                <div class="forces-balance-heading"><strong id="forces-balance-label">No weighted parts</strong><span id="forces-balance-offset">—</span></div>
+                <div class="balance-axis" aria-label="Center of mass from rear to front">
+                  <span class="balance-rear">BACK</span><span class="balance-front">FRONT</span>
+                  <span class="balance-center"></span><span class="balance-marker" id="balance-marker"></span>
+                </div>
+                <div class="forces-split"><span id="forces-back-weight">Back 0 g</span><span id="forces-front-weight">Front 0 g</span></div>
+              </div>
+              <p class="forces-explanation" id="forces-explanation">Add parts or enter imported model weights to see the center of mass.</p>
+              <div class="forces-legend"><span class="gravity-legend"></span> Gravity vectors · longer arrows indicate more mass</div>
+              <p class="forces-caveat">Balance is an estimate; actual tipping depends on the support points. Front is +Z.</p>
+            </section>
             <div class="viewport-hint hidden" id="viewport-hint"><span id="viewport-hint-text"></span><button id="cancel-viewport-tool">Cancel</button></div>
             <div class="connector-hover hidden" id="connector-hover" aria-hidden="true"><span class="connector-hover-ring"><i></i><i></i></span><span class="connector-hover-label" id="connector-hover-label"></span></div>
             <div class="selection-chip hidden" id="selection-chip"></div>
@@ -220,6 +242,10 @@
                     <input id="part-color-input" type="color" aria-label="Change selected part color" />
                   </label>
                 </div>
+                <label class="imported-weight-field hidden" id="imported-weight-field">Model weight
+                  <span class="weight-input-wrap"><input id="imported-weight-input" class="field-input" type="number" min="0" max="1000000" step="any" value="0" aria-label="Imported model weight in grams" /><span>g</span></span>
+                  <small>Enter the model's total weight in grams.</small>
+                </label>
               </div>
             </section>
 

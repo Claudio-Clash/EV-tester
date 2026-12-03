@@ -61,6 +61,11 @@ const connectorOverlay = new THREE.Group();
 scene.add(connectorOverlay);
 const measureOverlay = new THREE.Group();
 scene.add(measureOverlay);
+const forceOverlay = new THREE.Group();
+forceOverlay.visible = false;
+scene.add(forceOverlay);
+let workspaceView = 'editor';
+let forcesRefreshQueued = false;
 const transformControls = new TransformControls(camera, renderer.domElement);
 const transformHelper = transformControls.getHelper();
 scene.add(transformHelper);
@@ -139,15 +144,15 @@ document.querySelectorAll('.theme-toggle').forEach((button) => button.addEventLi
 }));
 
 const catalog = [
-  { id: 'beam-5', name: 'Beam 5L', category: 'structure', meta: '5 holes · 40 × 8 × 7.8 mm', holes: 5, color: '#596cdb', dimensions: [40, 8, 7.8], icon: 'beam' },
-  { id: 'beam-7', name: 'Beam 7L', category: 'structure', meta: '7 holes · 56 × 8 × 7.8 mm', holes: 7, color: '#5267d2', dimensions: [56, 8, 7.8], icon: 'beam' },
-  { id: 'beam-11', name: 'Beam 11L', category: 'structure', meta: '11 holes · 88 × 8 × 7.8 mm', holes: 11, color: '#6478df', dimensions: [88, 8, 7.8], icon: 'beam' },
-  { id: 'beam-l', name: 'L-liftarm 3 × 5', category: 'structure', meta: '5 × 3 holes · 40 mm grid', holes: 7, color: '#7283d8', dimensions: [40, 24, 7.8], icon: 'angle' },
-  { id: 'pin', name: 'Friction pin', category: 'structure', meta: 'Cross pin · 16 mm long', color: '#343a46', dimensions: [4.8, 4.8, 16], icon: 'pin' },
-  { id: 'axle-5', name: 'Axle 5L', category: 'motion', meta: 'Cross axle · 40 mm long', color: '#4b5360', dimensions: [4.8, 4.8, 40], icon: 'axle' },
-  { id: 'gear-24', name: 'Gear 24T', category: 'motion', meta: '24 teeth · Ø 20 mm nominal', teeth: 24, color: '#e8a34c', dimensions: [20, 20, 6], icon: 'gear' },
-  { id: 'motor', name: 'Angular motor', category: 'electronics', meta: 'Simplified envelope · 40 × 36 × 25 mm', color: '#303742', dimensions: [40, 36, 25], icon: 'motor' },
-  { id: 'hub', name: 'Technic hub', category: 'electronics', meta: 'Simplified envelope · 56 × 40 × 16.5 mm', color: '#252c36', dimensions: [56, 40, 16.5], icon: 'hub' },
+  { id: 'beam-5', name: 'Beam 5L', category: 'structure', meta: '5 holes · 40 × 8 × 7.8 mm', massGrams: 1.6, holes: 5, color: '#596cdb', dimensions: [40, 8, 7.8], icon: 'beam' },
+  { id: 'beam-7', name: 'Beam 7L', category: 'structure', meta: '7 holes · 56 × 8 × 7.8 mm', massGrams: 2.3, holes: 7, color: '#5267d2', dimensions: [56, 8, 7.8], icon: 'beam' },
+  { id: 'beam-11', name: 'Beam 11L', category: 'structure', meta: '11 holes · 88 × 8 × 7.8 mm', massGrams: 3.7, holes: 11, color: '#6478df', dimensions: [88, 8, 7.8], icon: 'beam' },
+  { id: 'beam-l', name: 'L-liftarm 3 × 5', category: 'structure', meta: '5 × 3 holes · 40 mm grid', massGrams: 2.7, holes: 7, color: '#7283d8', dimensions: [40, 24, 7.8], icon: 'angle' },
+  { id: 'pin', name: 'Friction pin', category: 'structure', meta: 'Cross pin · 16 mm long', massGrams: 0.3, color: '#343a46', dimensions: [4.8, 4.8, 16], icon: 'pin' },
+  { id: 'axle-5', name: 'Axle 5L', category: 'motion', meta: 'Cross axle · 40 mm long', massGrams: 0.6, color: '#4b5360', dimensions: [4.8, 4.8, 40], icon: 'axle' },
+  { id: 'gear-24', name: 'Gear 24T', category: 'motion', meta: '24 teeth · Ø 20 mm nominal', massGrams: 0.6, teeth: 24, color: '#e8a34c', dimensions: [20, 20, 6], icon: 'gear' },
+  { id: 'motor', name: 'Angular motor', category: 'electronics', meta: 'Simplified envelope · 40 × 36 × 25 mm', massGrams: 25, color: '#303742', dimensions: [40, 36, 25], icon: 'motor' },
+  { id: 'hub', name: 'Technic hub', category: 'electronics', meta: 'Simplified envelope · 56 × 40 × 16.5 mm', massGrams: 19, color: '#252c36', dimensions: [56, 40, 16.5], icon: 'hub' },
 ];
 
 function svgPreview(item) {
@@ -173,7 +178,7 @@ function renderLibrary() {
   const term = document.querySelector('#part-search').value.trim().toLowerCase();
   const shown = catalog.filter((item) => (categoryFilter === 'all' || item.category === categoryFilter) && `${item.name} ${item.meta}`.toLowerCase().includes(term));
   document.querySelector('#library-count').textContent = String(shown.length).padStart(2, '0');
-  partsList.innerHTML = shown.length ? shown.map((item) => `<button class="part-card" data-part-id="${item.id}" title="Add ${item.name}"><span class="part-preview">${svgPreview(item)}</span><strong>${item.name}</strong><small>${item.meta.split(' · ')[0]}</small></button>`).join('') : '<div class="no-results">No matching parts. Try a different search.</div>';
+  partsList.innerHTML = shown.length ? shown.map((item) => `<button class="part-card" data-part-id="${item.id}" title="Add ${item.name}"><span class="part-preview">${svgPreview(item)}</span><strong>${item.name}</strong><small>${item.meta.split(' · ')[0]} · ${item.massGrams} g</small></button>`).join('') : '<div class="no-results">No matching parts. Try a different search.</div>';
 }
 renderLibrary();
 document.querySelector('#part-search').addEventListener('input', renderLibrary);
@@ -342,6 +347,8 @@ function preparePart(group, data) {
   group.userData.name = data.name;
   group.userData.kind = data.kind || 'Technic part';
   group.userData.catalogId = data.catalogId || null;
+  const catalogMass = catalog.find((item) => item.id === group.userData.catalogId)?.massGrams;
+  group.userData.massGrams = normalizeMass(data.massGrams ?? catalogMass ?? 0);
   group.userData.dimensions = data.dimensions || measureDimensions(group);
   group.userData.color = data.color || '#667eea';
   group.userData.anchors = data.anchors || [{ position: new THREE.Vector3(), axis: new THREE.Vector3(0, 0, 1), label: 'Origin' }];
@@ -362,6 +369,123 @@ function preparePart(group, data) {
   updateJointPartSelects();
   document.querySelector('#empty-state').classList.add('hidden');
   return group;
+}
+
+function normalizeMass(value) {
+  const mass = Number(value);
+  return Number.isFinite(mass) && mass >= 0 && mass <= 1000000 ? mass : 0;
+}
+
+function formatMass(value) {
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+}
+
+function scheduleForcesRefresh() {
+  if (forcesRefreshQueued) return;
+  forcesRefreshQueued = true;
+  requestAnimationFrame(() => {
+    forcesRefreshQueued = false;
+    refreshForcesAnalysis();
+  });
+}
+
+function refreshForcesAnalysis() {
+  clearOverlay(forceOverlay);
+  forceOverlay.visible = workspaceView === 'forces';
+  if (workspaceView !== 'forces') return;
+  const weightedParts = [];
+  const modelBounds = new THREE.Box3();
+  let totalMass = 0;
+  const weightedCenter = new THREE.Vector3();
+  for (const part of parts) {
+    part.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(part);
+    if (bounds.isEmpty()) continue;
+    modelBounds.union(bounds);
+    const mass = normalizeMass(part.userData.massGrams);
+    if (mass <= 0) continue;
+    const center = bounds.getCenter(new THREE.Vector3());
+    weightedCenter.addScaledVector(center, mass);
+    totalMass += mass;
+    weightedParts.push({ part, mass, bounds, center });
+  }
+  const totalLabel = document.querySelector('#forces-total-weight');
+  totalLabel.textContent = formatMass(totalMass);
+  const balanceLabel = document.querySelector('#forces-balance-label');
+  const balanceOffset = document.querySelector('#forces-balance-offset');
+  const explanation = document.querySelector('#forces-explanation');
+  const marker = document.querySelector('#balance-marker');
+  const backLabel = document.querySelector('#forces-back-weight');
+  const frontLabel = document.querySelector('#forces-front-weight');
+  if (!totalMass || modelBounds.isEmpty()) {
+    balanceLabel.textContent = 'No weighted parts';
+    balanceOffset.textContent = '—';
+    explanation.textContent = parts.length ? 'Set the imported model weight in the Inspector, or add weighted library parts.' : 'Add parts or enter imported model weights to see the center of mass.';
+    backLabel.textContent = 'Back 0 g';
+    frontLabel.textContent = 'Front 0 g';
+    marker.style.left = '50%';
+    return;
+  }
+
+  weightedCenter.divideScalar(totalMass);
+  const depth = Math.max(modelBounds.max.z - modelBounds.min.z, 1);
+  const midpointZ = (modelBounds.min.z + modelBounds.max.z) / 2;
+  const frontOffset = weightedCenter.z - midpointZ;
+  const relativeOffset = THREE.MathUtils.clamp(frontOffset / (depth / 2), -1, 1);
+  const frontMass = weightedParts.reduce((sum, entry) => {
+    if (entry.center.z > midpointZ + 1e-8) return sum + entry.mass;
+    if (entry.center.z < midpointZ - 1e-8) return sum;
+    return sum + entry.mass / 2;
+  }, 0);
+  const backMass = totalMass - frontMass;
+  marker.style.left = `${50 + relativeOffset * 48}%`;
+  balanceOffset.textContent = `${frontOffset >= 0 ? '+' : ''}${frontOffset.toFixed(1)} mm from center`;
+  backLabel.textContent = `Back ${formatMass(backMass)} g`;
+  frontLabel.textContent = `Front ${formatMass(frontMass)} g`;
+  if (Math.abs(relativeOffset) < 0.05) {
+    balanceLabel.textContent = 'Centered front to back';
+    explanation.textContent = 'The center of mass is near the assembly midpoint. This is a mass estimate, not a stability simulation.';
+  } else if (relativeOffset > 0) {
+    balanceLabel.textContent = 'Front-heavy · may tip forward';
+    explanation.textContent = 'The center of mass is shifted toward the front (+Z), so the assembly may lean forward if its support is narrow.';
+  } else {
+    balanceLabel.textContent = 'Back-heavy · may tip backward';
+    explanation.textContent = 'The center of mass is shifted toward the back (−Z), so the assembly may lean backward if its support is narrow.';
+  }
+
+  const modelSize = modelBounds.getSize(new THREE.Vector3());
+  const diagonal = modelSize.length();
+  const maxArrowLength = THREE.MathUtils.clamp(diagonal * 0.32, 18, 55);
+  const maxPartMass = weightedParts.reduce((max, entry) => Math.max(max, entry.mass), 0);
+  const gravityDirection = new THREE.Vector3(0, -1, 0);
+  for (const { mass, bounds, center } of weightedParts) {
+    const relativeMass = Math.sqrt(mass / maxPartMass);
+    const length = maxArrowLength * relativeMass;
+    const origin = center.clone();
+    origin.y = bounds.max.y + Math.max(2, modelSize.y * 0.06);
+    const headLength = Math.min(5, length * 0.32);
+    const headWidth = Math.min(3, length * 0.2);
+    forceOverlay.add(new THREE.ArrowHelper(gravityDirection, origin, length, 0xe87559, headLength, headWidth));
+  }
+  const markerGeometry = new THREE.SphereGeometry(Math.max(2.5, diagonal * 0.025), 18, 12);
+  const markerMaterial = new THREE.MeshBasicMaterial({ color: 0x4b67db, depthTest: false, toneMapped: false });
+  const centerMarker = new THREE.Mesh(markerGeometry, markerMaterial);
+  centerMarker.position.copy(weightedCenter);
+  centerMarker.renderOrder = 5;
+  forceOverlay.add(centerMarker);
+  const resultantOrigin = weightedCenter.clone().add(new THREE.Vector3(0, maxArrowLength, 0));
+  forceOverlay.add(new THREE.ArrowHelper(gravityDirection, resultantOrigin, maxArrowLength, 0x4b67db, 7, 4));
+  const projection = new THREE.BufferGeometry().setFromPoints([
+    weightedCenter,
+    new THREE.Vector3(weightedCenter.x, modelBounds.min.y, weightedCenter.z),
+  ]);
+  const projectionLine = new THREE.Line(projection, new THREE.LineDashedMaterial({
+    color: 0x4b67db, dashSize: Math.max(2, diagonal * 0.025), gapSize: Math.max(1, diagonal * 0.015),
+    transparent: true, opacity: 0.7, depthTest: false, toneMapped: false,
+  }));
+  projectionLine.computeLineDistances();
+  projectionLine.renderOrder = 4;
+  forceOverlay.add(projectionLine);
 }
 
 function addCatalogPart(item) {
@@ -775,6 +899,7 @@ function updatePartUI() {
   document.querySelector('#exact-transform-open').disabled = !selectedPart;
   document.querySelector('#part-name-input').disabled = !selectedPart;
   document.querySelector('#part-color-input').disabled = !selectedPart;
+  document.querySelector('#imported-weight-input').disabled = !selectedPart || !selectedPart.userData.source.startsWith('Imported ');
   document.querySelectorAll('.transform-input').forEach((input) => { input.disabled = !selectedPart; });
   document.querySelectorAll('.exact-transform-input').forEach((input) => { input.disabled = !selectedPart; });
   if (!selectedPart) {
@@ -784,7 +909,10 @@ function updatePartUI() {
     document.querySelector('#part-name-input').value = '';
     document.querySelector('#part-color-input').value = '#667eea';
     document.querySelector('#part-color-value').textContent = '#667EEA';
+    document.querySelector('#imported-weight-field').classList.add('hidden');
+    document.querySelector('#imported-weight-input').value = '0';
     for (const id of ['transform-x','transform-y','transform-z','rotation-x','rotation-y','rotation-z']) document.getElementById(id).value = '0';
+    scheduleForcesRefresh();
     return;
   }
   document.querySelector('#selection-empty').classList.add('hidden');
@@ -795,6 +923,9 @@ function updatePartUI() {
   document.querySelector('#part-name-input').value = selectedPart.userData.name;
   document.querySelector('#part-color-input').value = selectedPart.userData.color;
   document.querySelector('#part-color-value').textContent = selectedPart.userData.color.toUpperCase();
+  const isImported = selectedPart.userData.source.startsWith('Imported ');
+  document.querySelector('#imported-weight-field').classList.toggle('hidden', !isImported);
+  document.querySelector('#imported-weight-input').value = String(selectedPart.userData.massGrams ?? 0);
   const [x,y,z] = selectedPart.userData.dimensions;
   document.querySelector('#selected-dimensions').textContent = `${x.toFixed(1)} × ${y.toFixed(1)} × ${z.toFixed(1)} mm`;
   document.querySelector('#selected-position').textContent = `${selectedPart.position.x.toFixed(1)}, ${selectedPart.position.y.toFixed(1)}, ${selectedPart.position.z.toFixed(1)} mm`;
@@ -804,6 +935,7 @@ function updatePartUI() {
     ? `${selectedPart.userData.name} + ${selectedParts.size - 1}`
     : selectedPart.userData.name;
   updateTransformInputs();
+  scheduleForcesRefresh();
 }
 
 document.querySelector('#part-name-input').addEventListener('change', (event) => {
@@ -832,6 +964,30 @@ document.querySelector('#part-color-input').addEventListener('input', (event) =>
     }
   });
   document.querySelector('#part-color-value').textContent = color.toUpperCase();
+});
+
+document.querySelector('#imported-weight-input').addEventListener('input', (event) => {
+  if (!selectedPart || !selectedPart.userData.source.startsWith('Imported ')) return;
+  const value = event.currentTarget.value.trim();
+  if (!value) return;
+  const mass = Number(value);
+  if (!Number.isFinite(mass) || mass < 0 || mass > 1000000) return;
+  selectedPart.userData.massGrams = mass;
+  scheduleForcesRefresh();
+});
+
+document.querySelector('#imported-weight-input').addEventListener('change', (event) => {
+  if (!selectedPart || !selectedPart.userData.source.startsWith('Imported ')) return;
+  const value = event.currentTarget.value.trim();
+  const mass = value === '' ? 0 : Number(value);
+  if (!Number.isFinite(mass) || mass < 0 || mass > 1000000) {
+    event.currentTarget.value = String(selectedPart.userData.massGrams ?? 0);
+    showToast('Model weight must be between 0 and 1,000,000 grams');
+    return;
+  }
+  selectedPart.userData.massGrams = mass;
+  event.currentTarget.value = String(mass);
+  scheduleForcesRefresh();
 });
 
 function updateTransformInputs() {
@@ -1060,6 +1216,7 @@ function clonePartSnapshot(source) {
     name: source.userData.name,
     kind: source.userData.kind,
     catalogId: source.userData.catalogId,
+    massGrams: source.userData.massGrams ?? 0,
     dimensions: [...source.userData.dimensions],
     color: source.userData.color,
     source: source.userData.source,
@@ -1639,6 +1796,20 @@ function setTool(tool) {
   if (tool !== 'measure') clearMeasurement();
   syncTransformControls();
 }
+function setWorkspaceView(view) {
+  workspaceView = view === 'forces' ? 'forces' : 'editor';
+  document.querySelector('.viewport-panel').classList.toggle('forces-mode', workspaceView === 'forces');
+  document.querySelector('#editor-view-tab').classList.toggle('active', workspaceView === 'editor');
+  document.querySelector('#forces-view-tab').classList.toggle('active', workspaceView === 'forces');
+  document.querySelector('#editor-view-tab').setAttribute('aria-selected', String(workspaceView === 'editor'));
+  document.querySelector('#forces-view-tab').setAttribute('aria-selected', String(workspaceView === 'forces'));
+  document.querySelector('#forces-analysis').classList.toggle('hidden', workspaceView !== 'forces');
+  forceOverlay.visible = workspaceView === 'forces';
+  if (workspaceView === 'forces') setTool('select');
+  scheduleForcesRefresh();
+}
+document.querySelector('#editor-view-tab').addEventListener('click', () => setWorkspaceView('editor'));
+document.querySelector('#forces-view-tab').addEventListener('click', () => setWorkspaceView('forces'));
 document.querySelector('#select-tool').addEventListener('click', () => setTool('select'));
 document.querySelector('#measure-tool').addEventListener('click', () => setTool('measure'));
 document.querySelector('#move-tool').addEventListener('click', () => setTool('move'));
@@ -2032,7 +2203,7 @@ async function captureAssembly() {
   const includeJoints = document.querySelector('#capture-joints').checked;
   let captureRenderer;
   const originalBackground = scene.background;
-  const visibility = [grid, axisX, jointOverlay, connectorOverlay, measureOverlay, transformHelper, selectionOverlay].map((object) => object.visible);
+  const visibility = [grid, axisX, jointOverlay, connectorOverlay, measureOverlay, transformHelper, selectionOverlay, forceOverlay].map((object) => object.visible);
   const highlightedMaterials = [];
   try {
     captureRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: background === 'transparent', preserveDrawingBuffer: true });
@@ -2047,6 +2218,7 @@ async function captureAssembly() {
     measureOverlay.visible = false;
     transformHelper.visible = false;
     selectionOverlay.visible = false;
+    forceOverlay.visible = false;
     for (const part of selectedParts) {
       part.traverse((object) => {
         if (!object.isMesh || !object.material) return;
@@ -2091,7 +2263,7 @@ async function captureAssembly() {
     showToast(`Could not capture assembly: ${error.message}`);
   } finally {
     scene.background = originalBackground;
-    [grid, axisX, jointOverlay, connectorOverlay, measureOverlay, transformHelper, selectionOverlay].forEach((object, index) => { object.visible = visibility[index]; });
+    [grid, axisX, jointOverlay, connectorOverlay, measureOverlay, transformHelper, selectionOverlay, forceOverlay].forEach((object, index) => { object.visible = visibility[index]; });
     highlightedMaterials.forEach(({ material, emissive, intensity }) => {
       material.emissive.copy(emissive);
       material.emissiveIntensity = intensity;
@@ -2229,6 +2401,7 @@ function buildAssemblyData() {
       source: part.userData.source,
       kind: part.userData.kind,
       color: part.userData.color,
+      massGrams: part.userData.massGrams ?? 0,
       dimensions: part.userData.dimensions,
       position: part.position.toArray(),
       rotationDegrees: [part.rotation.x,part.rotation.y,part.rotation.z].map((value) => Number(THREE.MathUtils.radToDeg(value).toFixed(3))),
@@ -2340,6 +2513,7 @@ function createSavedProject() {
       kind: part.userData.kind,
       catalogId: part.userData.catalogId,
       color: part.userData.color,
+      massGrams: part.userData.massGrams ?? 0,
       dimensions: part.userData.dimensions,
       anchors: part.userData.anchors.map((anchor) => ({
         label: anchor.label,
@@ -2445,6 +2619,7 @@ function restoreProject(project) {
       kind: savedPart.kind,
       catalogId: savedPart.catalogId || null,
       color: savedPart.color,
+      massGrams: normalizeMass(savedPart.massGrams ?? catalog.find((item) => item.id === savedPart.catalogId)?.massGrams ?? 0),
       dimensions: savedPart.dimensions,
       anchors: savedPart.anchors.map((anchor) => ({
         label: anchor.label,
@@ -2508,6 +2683,7 @@ function clearCurrentAssembly() {
   clearOverlay(jointOverlay);
   clearOverlay(connectorOverlay);
   clearOverlay(measureOverlay);
+  clearOverlay(forceOverlay);
   clearOverlay(selectionOverlay);
   updateJointPartSelects();
   renderJointList();
