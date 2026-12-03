@@ -29,15 +29,22 @@
         <div class="home-intro">
           <p class="eyebrow">YOUR WORKSPACE</p>
           <h1>Build something brilliant.</h1>
-          <p>Start a new robot assembly, or import a design you exported earlier.</p>
-          <div class="home-actions">
-            <button class="button button-primary home-new-project" id="new-project"><span class="button-icon">＋</span> New project</button>
-            <button class="button button-quiet" id="import-design-home"><span class="button-icon">↑</span> Import design</button>
-          </div>
-          <p class="home-error hidden" id="home-error" role="alert"></p>
+          <p>Pick up where you left off, or start a new robot assembly.</p>
+          <button class="button button-primary home-new-project" id="new-project"><span class="button-icon">＋</span> New project</button>
         </div>
+        <section class="saved-projects-section" aria-labelledby="saved-projects-title">
+          <div class="saved-projects-heading">
+            <div>
+              <p class="eyebrow">PROJECT LIBRARY</p>
+              <h2 id="saved-projects-title">Your projects</h2>
+            </div>
+            <span class="saved-project-count" id="saved-project-count">0 projects</span>
+          </div>
+          <div class="saved-projects-grid" id="saved-projects"></div>
+          <p class="home-error hidden" id="home-error" role="alert"></p>
+        </section>
       </section>
-      <footer class="home-footer"><span class="footer-led"></span> Designs live in files you export. Nothing is saved automatically.</footer>
+      <footer class="home-footer"><span class="footer-led"></span> Projects are saved on this device</footer>
     </main>
     <div class="app-shell hidden" id="app-shell">
       <header class="topbar">
@@ -48,19 +55,18 @@
         <div class="project-name">
           <span class="project-dot"></span>
           <span id="current-project-name">New project</span>
-          <span class="saved-label">Unsaved design</span>
+          <span class="saved-label">Local project</span>
         </div>
         <div class="topbar-actions">
-          <button class="button button-quiet" id="back-home" title="Return to project home">
+          <button class="button button-quiet" id="back-home" title="Save and return to project home">
             <span class="button-icon">⌂</span> Home
           </button>
-          <button class="button button-quiet" id="import-design" title="Replace the assembly with an exported design file">
-            <span class="button-icon">↑</span> Import design
+          <button class="button button-quiet" id="save-project" title="Save this project on this device">
+            <span class="button-icon">✓</span> Save
           </button>
-          <button class="button button-quiet" id="export-project" title="Download this design as a file you can import later">
-            <span class="button-icon">↓</span> Export design
+          <button class="button button-quiet" id="export-project" title="Download assembly metadata">
+            <span class="button-icon">↓</span> Export project
           </button>
-          <input type="file" id="design-file-input" accept=".json,application/json" hidden />
           <button class="icon-button theme-toggle" id="theme-toggle" title="Switch to dark mode" aria-label="Switch to dark mode">☾</button>
           <button class="button button-primary" id="import-top">
             <span class="button-icon">＋</span> Import CAD
