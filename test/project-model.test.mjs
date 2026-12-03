@@ -109,3 +109,14 @@ test('missing parts and invalid transforms are rejected', () => {
   saved.parts[0].transform.position = [NaN, 0, 0];
   assert.throws(() => reopen(saved, original), /invalid transform/);
 });
+
+import { DESIGN_FORMAT, parseDesign } from '../project-model.mjs';
+
+test('parseDesign accepts exported designs and rejects bad files', () => {
+  const design = { format: DESIGN_FORMAT, version: 2, parts: [], joints: [] };
+  assert.deepEqual(parseDesign(JSON.stringify(design)), design);
+  assert.throws(() => parseDesign('nope'), /valid JSON/);
+  assert.throws(() => parseDesign(JSON.stringify({ ...design, version: 99 })), /unsupported/);
+  assert.throws(() => parseDesign(JSON.stringify({ ...design, format: 'other' })), /not a design/);
+  assert.throws(() => parseDesign(JSON.stringify({ format: DESIGN_FORMAT, version: 2 })), /missing/);
+});

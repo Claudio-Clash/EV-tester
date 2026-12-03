@@ -445,3 +445,4 @@ html[data-theme="dark"] .project-name-field input { color: #d3dbe7; border-color
   .saved-projects-grid { grid-template-columns: 1fr; }
   .home-topbar { padding: 0 18px; }
 }
+.home-actions { display: flex; flex-wrap: wrap; gap: 10px; }
