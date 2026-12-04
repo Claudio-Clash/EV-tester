@@ -8,6 +8,7 @@ const staticFiles = new Map([
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/project-model.mjs', ['project-model.mjs', 'text/javascript; charset=utf-8']],
+  ['/simulation.mjs', ['simulation.mjs', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
 ]);
 let appServer;

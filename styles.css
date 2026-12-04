@@ -151,6 +151,25 @@ kbd { font: 10px 'DM Sans', sans-serif; color: #929eae; background: #fff; border
 .forces-caveat { margin: 9px 0 0; color: #9aa4b1; font-size: 8px; line-height: 1.45; }
 .viewport-panel.forces-mode .tool-group, .viewport-panel.forces-mode .workspace-tab-divider, .viewport-panel.forces-mode .snap-controls, .viewport-panel.forces-mode .clip-controls, .viewport-panel.forces-mode .button-capture, .viewport-panel.forces-mode .view-label, .viewport-panel.forces-mode #help-button { display: none; }
 .viewport-panel.forces-mode .empty-state, .viewport-panel.forces-mode .selection-chip, .viewport-panel.forces-mode #measure-hint, .viewport-panel.forces-mode #viewport-hint { display: none !important; }
+.sim-status { padding: 3px 9px; border-radius: 99px; font: 600 11px 'Space Grotesk',sans-serif; background: #e8ecf4; color: #4a566c; }
+.sim-status[data-tone="good"] { background: #dcf3e7; color: #1d7a4a; }
+.sim-status[data-tone="warn"] { background: #fff1d6; color: #8a5a00; }
+.sim-status[data-tone="bad"] { background: #fde0de; color: #b3342c; }
+.sim-panel { max-height: calc(100% - 28px); overflow-y: auto; }
+.sim-controls { display: flex; gap: 6px; padding: 12px 0 8px; }
+.sim-controls button { flex: 1; }
+.sim-options { display: grid; gap: 6px; padding-bottom: 10px; font-size: 12px; }
+.sim-options label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sim-options input, .sim-options select { width: 96px; }
+.sim-readouts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.sim-readouts div { padding: 6px 8px; border-radius: 7px; background: #f3f5fa; }
+.sim-readouts span { display: block; font-size: 10px; color: #77849a; }
+.sim-readouts strong { font-size: 12.5px; }
+.sim-loads { display: grid; gap: 3px; margin: 8px 0; font-size: 12px; }
+.sim-loads div { display: flex; justify-content: space-between; }
+.sim-check { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; }
+html[data-theme="dark"] .sim-readouts div { background: #2a3649; }
+html[data-theme="dark"] .sim-status { background: #34415a; color: #c5cfe0; }
 .bottom-bar { height: 34px; flex: 0 0 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; background: #fff; border-top: 1px solid #e7eaf0; color: #8995a5; font-size: 9px; }
 .assembly-summary { display: flex; align-items: center; gap: 7px; }
 .assembly-summary strong { color: #516174; font-weight: 600; }

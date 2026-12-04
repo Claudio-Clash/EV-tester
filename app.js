@@ -5,6 +5,7 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { GRAVITY, PhysicsSimulation, heatColor } from './simulation.mjs';
 import { PROJECT_VERSION, SUPPORTED_VERSIONS, applyTransform, migrateLegacyGeometry, restoreJoint, serializeJoint, serializePartObject, serializeTransform } from './project-model.mjs';
 
 const PITCH = 8;
@@ -1769,6 +1770,7 @@ function clearOverlay(group) {
 }
 
 function setTool(tool) {
+  if (workspaceView === 'simulate' && tool !== 'select') return;
   if (['move','rotate'].includes(tool) && !selectedPart) {
     showToast('Select a part before moving or rotating it');
     return;
@@ -1798,19 +1800,252 @@ function setTool(tool) {
   syncTransformControls();
 }
 function setWorkspaceView(view) {
-  workspaceView = view === 'forces' ? 'forces' : 'editor';
-  document.querySelector('.viewport-panel').classList.toggle('forces-mode', workspaceView === 'forces');
-  document.querySelector('#editor-view-tab').classList.toggle('active', workspaceView === 'editor');
-  document.querySelector('#forces-view-tab').classList.toggle('active', workspaceView === 'forces');
-  document.querySelector('#editor-view-tab').setAttribute('aria-selected', String(workspaceView === 'editor'));
-  document.querySelector('#forces-view-tab').setAttribute('aria-selected', String(workspaceView === 'forces'));
+  const previousView = workspaceView;
+  workspaceView = ['forces', 'simulate'].includes(view) ? view : 'editor';
+  if (previousView === 'simulate' && workspaceView !== 'simulate') resetSimulation();
+  document.querySelector('.viewport-panel').classList.toggle('forces-mode', workspaceView !== 'editor');
+  for (const [id, name] of [['editor-view-tab', 'editor'], ['forces-view-tab', 'forces'], ['simulate-view-tab', 'simulate']]) {
+    document.getElementById(id).classList.toggle('active', workspaceView === name);
+    document.getElementById(id).setAttribute('aria-selected', String(workspaceView === name));
+  }
   document.querySelector('#forces-analysis').classList.toggle('hidden', workspaceView !== 'forces');
+  document.querySelector('#sim-panel').classList.toggle('hidden', workspaceView !== 'simulate');
   forceOverlay.visible = workspaceView === 'forces';
-  if (workspaceView === 'forces') setTool('select');
+  if (workspaceView !== 'editor') setTool('select');
+  if (workspaceView === 'simulate') updateSimulationPanel(null);
   scheduleForcesRefresh();
 }
 document.querySelector('#editor-view-tab').addEventListener('click', () => setWorkspaceView('editor'));
 document.querySelector('#forces-view-tab').addEventListener('click', () => setWorkspaceView('forces'));
+document.querySelector('#simulate-view-tab').addEventListener('click', () => setWorkspaceView('simulate'));
+
+// ---------- Simulate tab ----------
+const RAPIER_URL = 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs';
+const simOverlay = new THREE.Group();
+scene.add(simOverlay);
+let rapierPromise = null;
+let simulation = null;
+let simRunning = false;
+let simSnapshot = null;
+let simHeatBackup = null;
+let simLastFrame = 0;
+let simStarting = false;
+
+function loadRapier() {
+  rapierPromise ??= import(RAPIER_URL).then(async (module) => {
+    const RAPIER = module.default ?? module;
+    await RAPIER.init();
+    return RAPIER;
+  }).catch((error) => {
+    rapierPromise = null;
+    throw error;
+  });
+  return rapierPromise;
+}
+
+function setSimMessage(text) {
+  const message = document.querySelector('#sim-message');
+  message.textContent = text;
+  message.classList.toggle('hidden', !text);
+}
+
+function applyHeatmap(enabled) {
+  if (!enabled) {
+    if (simHeatBackup) for (const [material, color] of simHeatBackup) material.color.copy(color);
+    simHeatBackup = null;
+    return;
+  }
+  if (!simulation) return;
+  simHeatBackup ??= new Map();
+  for (const { part, share } of simulation.getState().perPart) {
+    const color = heatColor(Math.sqrt(share));
+    part.traverse((object) => {
+      if (!object.isMesh) return;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (!material.color) continue;
+        if (!simHeatBackup.has(material)) simHeatBackup.set(material, material.color.clone());
+        material.color.copy(color);
+      }
+    });
+  }
+}
+
+function resetSimulation() {
+  simRunning = false;
+  applyHeatmap(false);
+  if (simulation) {
+    simulation.dispose();
+    simulation = null;
+  }
+  if (simSnapshot) {
+    restoreComponentTransforms(simSnapshot);
+    simSnapshot = null;
+  }
+  clearOverlay(simOverlay);
+  grid.visible = true;
+  document.querySelector('#sim-play').textContent = '▶ Start';
+  setSimMessage('');
+  refreshJointMarkers();
+  if (selectedPart) refreshSelectionOutline();
+  if (workspaceView === 'simulate') updateSimulationPanel(null);
+}
+
+async function startOrToggleSimulation() {
+  if (simStarting) return;
+  if (simulation) {
+    simRunning = !simRunning;
+    simLastFrame = performance.now();
+    document.querySelector('#sim-play').textContent = simRunning ? '❚❚ Pause' : '▶ Resume';
+    return;
+  }
+  if (!parts.length) {
+    setSimMessage('Add parts to the editor first, then come back to simulate them.');
+    return;
+  }
+  simStarting = true;
+  setSimMessage('Loading physics engine…');
+  try {
+    const RAPIER = await loadRapier();
+    if (workspaceView !== 'simulate') return;
+    simSnapshot = captureComponentTransforms(new Set(parts));
+    simulation = new PhysicsSimulation(RAPIER, parts, joints, {
+      gravityScale: Number(document.querySelector('#sim-gravity').value),
+      dropHeightMm: Math.max(0, Number(document.querySelector('#sim-drop').value) || 0),
+    });
+    grid.visible = false;
+    transformControls.detach();
+    simRunning = true;
+    simLastFrame = performance.now();
+    document.querySelector('#sim-play').textContent = '❚❚ Pause';
+    const assumed = simulation.getState().assumedMassParts;
+    setSimMessage(assumed ? `${assumed} part${assumed === 1 ? ' has' : 's have'} no weight set and simulate as 1 g.` : '');
+    if (document.querySelector('#sim-heatmap').checked) applyHeatmap(true);
+  } catch (error) {
+    setSimMessage(`Could not start the simulation: ${error.message}. The physics engine is loaded from the internet.`);
+    if (simulation) { simulation.dispose(); simulation = null; }
+    simSnapshot = null;
+  } finally {
+    simStarting = false;
+  }
+}
+
+const formatNumber = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : '—';
+const statusText = {
+  stable: ['Stable', 'good'], settling: ['Settling', 'warn'], tipping: ['Tipping over', 'bad'], airborne: ['Airborne', 'warn'], ready: ['Ready', 'idle'],
+};
+
+function updateSimulationPanel(state) {
+  const [label, tone] = statusText[state?.status ?? 'ready'];
+  const chip = document.querySelector('#sim-status');
+  chip.textContent = label;
+  chip.dataset.tone = tone;
+  const set = (id, value) => { document.getElementById(id).textContent = value; };
+  if (!state) {
+    for (const id of ['sim-mass', 'sim-com-height', 'sim-margin', 'sim-speed', 'sim-kinetic', 'sim-potential', 'sim-time', 'sim-supports']) set(id, '—');
+    document.querySelector('#sim-loads').innerHTML = '';
+    return;
+  }
+  set('sim-mass', `${formatMass(state.totalGrams)} g`);
+  set('sim-com-height', `${formatNumber(state.comHeight)} mm`);
+  set('sim-margin', Number.isFinite(state.support.margin) ? `${state.support.margin >= 0 ? '' : '−'}${formatNumber(Math.abs(state.support.margin))} mm` : 'no contact');
+  set('sim-speed', `${formatNumber(state.speed, 0)} mm/s`);
+  set('sim-kinetic', `${formatNumber(state.kinetic * 1000, 2)} mJ`);
+  set('sim-potential', `${formatNumber(state.potential * 1000, 2)} mJ`);
+  set('sim-time', `${formatNumber(state.time, 2)} s`);
+  set('sim-supports', String(state.support.hull.length));
+  const gramsPerNewton = 1000 / (GRAVITY * (simulation?.gravityScale || 1) || 1);
+  document.querySelector('#sim-loads').innerHTML = state.support.loads.length
+    ? [...state.support.loads].sort((a, b) => b.load - a.load).slice(0, 6)
+      .map((entry, index) => `<div><span>Support ${index + 1}</span><strong>${formatNumber(entry.load * gramsPerNewton, 0)} g</strong></div>`).join('')
+    : '';
+}
+
+function updateSimulationVisuals(state) {
+  clearOverlay(simOverlay);
+  const groundY = simulation.groundY;
+  const bounds = new THREE.Box3();
+  parts.forEach((part) => bounds.union(new THREE.Box3().setFromObject(part)));
+  const size = Math.max(bounds.getSize(new THREE.Vector3()).length(), 40);
+  const arrowMax = THREE.MathUtils.clamp(size * 0.45, 18, 90);
+
+  const gridSize = Math.max(400, Math.ceil(size * 4 / 40) * 40);
+  const floor = new THREE.GridHelper(gridSize, gridSize / 10, 0x8c97aa, 0xc9d0dc);
+  floor.position.set(Math.round(state.com.x / 10) * 10, groundY - 0.05, Math.round(state.com.z / 10) * 10);
+  simOverlay.add(floor);
+
+  const com = state.com;
+  const marker = new THREE.Mesh(
+    new THREE.SphereGeometry(Math.max(2.5, size * 0.025), 18, 12),
+    new THREE.MeshBasicMaterial({ color: 0x4b67db, depthTest: false, toneMapped: false }),
+  );
+  marker.position.copy(com);
+  marker.renderOrder = 6;
+  simOverlay.add(marker);
+  const gravityLength = Math.min(arrowMax, Math.max(10, com.y - groundY));
+  simOverlay.add(new THREE.ArrowHelper(new THREE.Vector3(0, -1, 0), com, gravityLength, 0x4b67db, 6, 4));
+  const projection = new THREE.Vector3(com.x, groundY, com.z);
+  const drop = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([com, projection]),
+    new THREE.LineDashedMaterial({ color: 0x4b67db, dashSize: 3, gapSize: 2, transparent: true, opacity: 0.7, depthTest: false }),
+  );
+  drop.computeLineDistances();
+  drop.renderOrder = 5;
+  simOverlay.add(drop);
+  const footprint = new THREE.Mesh(
+    new THREE.CircleGeometry(Math.max(2, size * 0.02), 20).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x4b67db, depthTest: false, toneMapped: false }),
+  );
+  footprint.position.copy(projection).setY(groundY + 0.2);
+  footprint.renderOrder = 5;
+  simOverlay.add(footprint);
+
+  if (!document.querySelector('#sim-supports-toggle').checked || !state.support.hull.length) return;
+  const stable = state.support.status === 'stable';
+  const color = stable ? 0x2fa66a : 0xe0524a;
+  const outline = state.support.hull.map(([x, z]) => new THREE.Vector3(x, groundY + 0.3, z));
+  const loop = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(outline), new THREE.LineBasicMaterial({ color, depthTest: false }));
+  loop.renderOrder = 5;
+  simOverlay.add(loop);
+  if (outline.length >= 3) {
+    const fan = new THREE.Mesh(
+      new THREE.ShapeGeometry(new THREE.Shape(state.support.hull.map(([x, z]) => new THREE.Vector2(x, -z)))).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    fan.position.y = groundY + 0.2;
+    simOverlay.add(fan);
+  }
+  const heaviest = Math.max(...state.support.loads.map((entry) => entry.load), 1e-9);
+  for (const { point, load } of state.support.loads) {
+    if (load <= heaviest * 0.02) continue;
+    const length = Math.max(4, arrowMax * 0.8 * (load / heaviest));
+    simOverlay.add(new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(point[0], groundY, point[1]), length, 0x2fa66a, Math.min(5, length * 0.4), 3));
+  }
+}
+
+function stepSimulationFrame(now) {
+  if (!simulation) return;
+  const speed = Number(document.querySelector('#sim-timescale').value) || 1;
+  if (simRunning) simulation.step(((now - simLastFrame) / 1000) * speed);
+  simLastFrame = now;
+  const state = simulation.getState();
+  if (simRunning && document.querySelector('#sim-heatmap').checked && !simHeatBackup) applyHeatmap(true);
+  updateSimulationPanel(state);
+  updateSimulationVisuals(state);
+}
+
+document.querySelector('#sim-play').addEventListener('click', startOrToggleSimulation);
+document.querySelector('#sim-reset').addEventListener('click', resetSimulation);
+document.querySelector('#sim-push').addEventListener('click', () => {
+  if (!simulation) return;
+  simulation.push(new THREE.Vector3(1, 0.15, 0.4), 250);
+  simRunning = true;
+  simLastFrame = performance.now();
+  document.querySelector('#sim-play').textContent = '❚❚ Pause';
+});
+document.querySelector('#sim-heatmap').addEventListener('change', (event) => applyHeatmap(event.currentTarget.checked));
+for (const id of ['sim-gravity', 'sim-drop']) {
+  document.getElementById(id).addEventListener('change', () => { if (simulation) resetSimulation(); });
+}
 document.querySelector('#select-tool').addEventListener('click', () => setTool('select'));
 document.querySelector('#measure-tool').addEventListener('click', () => setTool('measure'));
 document.querySelector('#move-tool').addEventListener('click', () => setTool('move'));
@@ -2518,6 +2753,7 @@ function createSavedProject() {
 
 async function saveCurrentProject() {
   if (!currentProjectId || !currentProjectName) throw new Error('Create a project before saving.');
+  resetSimulation();
   const project = createSavedProject();
   await putProject(project);
   return project;
@@ -2637,6 +2873,7 @@ function restoreProject(project) {
 }
 
 function clearCurrentAssembly() {
+  resetSimulation();
   transformControls.detach();
   selectedPart = null;
   selectedParts.clear();
@@ -2796,9 +3033,10 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-function animate() {
+function animate(now = performance.now()) {
   requestAnimationFrame(animate);
   controls.update();
+  stepSimulationFrame(now);
   renderer.render(scene, camera);
 }
 refreshHome();
