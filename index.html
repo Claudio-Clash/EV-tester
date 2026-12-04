@@ -116,6 +116,7 @@
             <div class="workspace-tabs" role="tablist" aria-label="Workspace view">
               <button class="workspace-tab active" id="editor-view-tab" role="tab" aria-selected="true">Editor</button>
               <button class="workspace-tab" id="forces-view-tab" role="tab" aria-selected="false">Forces</button>
+              <button class="workspace-tab" id="simulate-view-tab" role="tab" aria-selected="false">Simulate</button>
             </div>
             <div class="toolbar-divider workspace-tab-divider"></div>
             <div class="tool-group">
@@ -178,6 +179,37 @@
               <p class="forces-explanation" id="forces-explanation">Add parts or enter imported model weights to see the center of mass.</p>
               <div class="forces-legend"><span class="gravity-legend"></span> Gravity vectors · longer arrows indicate more mass</div>
               <p class="forces-caveat">Balance is an estimate; actual tipping depends on the support points. Front is +Z.</p>
+            </section>
+            <section class="forces-analysis sim-panel hidden" id="sim-panel" aria-live="polite">
+              <div class="forces-analysis-header">
+                <div><p class="eyebrow">LIVE PHYSICS</p><h2>Simulate</h2></div>
+                <span class="sim-status" id="sim-status" data-tone="idle">Ready</span>
+              </div>
+              <div class="sim-controls">
+                <button id="sim-play" class="primary-button">▶ Start</button>
+                <button id="sim-reset">Reset</button>
+                <button id="sim-push">Push</button>
+              </div>
+              <div class="sim-options">
+                <label>Gravity <select id="sim-gravity"><option value="1">Earth</option><option value="0.38">Mars</option><option value="0.165">Moon</option><option value="0">Zero</option></select></label>
+                <label>Drop (mm) <input id="sim-drop" type="number" min="0" max="500" value="0"></label>
+                <label>Speed <select id="sim-timescale"><option value="1">1×</option><option value="0.25">0.25×</option></select></label>
+              </div>
+              <div class="sim-readouts">
+                <div><span>Mass</span><strong id="sim-mass">—</strong></div>
+                <div><span>COM height</span><strong id="sim-com-height">—</strong></div>
+                <div><span>Tip margin</span><strong id="sim-margin">—</strong></div>
+                <div><span>Speed</span><strong id="sim-speed">—</strong></div>
+                <div><span>Kinetic</span><strong id="sim-kinetic">—</strong></div>
+                <div><span>Potential</span><strong id="sim-potential">—</strong></div>
+                <div><span>Time</span><strong id="sim-time">—</strong></div>
+                <div><span>Support pts</span><strong id="sim-supports">—</strong></div>
+              </div>
+              <div class="sim-loads" id="sim-loads"></div>
+              <label class="sim-check"><input type="checkbox" id="sim-heatmap" checked> Weight heatmap</label>
+              <label class="sim-check"><input type="checkbox" id="sim-supports-toggle" checked> Support polygon &amp; loads</label>
+              <p class="forces-caveat sim-message hidden" id="sim-message"></p>
+              <p class="forces-caveat">Blue = center of mass · green polygon = stable base · red = tipping. Edits are restored when you leave this tab.</p>
             </section>
             <div class="viewport-hint hidden" id="viewport-hint"><span id="viewport-hint-text"></span><button id="cancel-viewport-tool">Cancel</button></div>
             <div class="connector-hover hidden" id="connector-hover" aria-hidden="true"><span class="connector-hover-ring"><i></i><i></i></span><span class="connector-hover-label" id="connector-hover-label"></span></div>
