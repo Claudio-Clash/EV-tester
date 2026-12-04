@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { applyTransform, frameDrift, relativeFrame, restoreJoint, serializeJoint, serializeTransform } from '../project-model.mjs';
+import { applyTransform, frameDrift, migrateLegacyGeometry, serializePartObject, relativeFrame, restoreJoint, serializeJoint, serializeTransform } from '../project-model.mjs';
 
 function makePart(id, anchors) {
   const group = new THREE.Group();
@@ -108,4 +108,32 @@ test('missing parts and invalid transforms are rejected', () => {
   assert.throws(() => restoreJoint({ ...saved.joints[0], partB: 'nope' }, new Map([['pin', pin]]), () => null), /missing part/);
   saved.parts[0].transform.position = [NaN, 0, 0];
   assert.throws(() => reopen(saved, original), /invalid transform/);
+});
+
+test('extruded geometry keeps its centering through save and reopen', () => {
+  const shape = new THREE.Shape();
+  shape.moveTo(-4, -4); shape.lineTo(4, -4); shape.lineTo(4, 4); shape.lineTo(-4, 4); shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 7.8, bevelEnabled: false });
+  geometry.translate(0, 0, -3.9);
+  const part = new THREE.Group();
+  part.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial()));
+  const before = new THREE.Box3().setFromObject(part);
+
+  const json = JSON.parse(JSON.stringify(serializePartObject(part, THREE.BufferGeometry)));
+  const reopened = new THREE.ObjectLoader().parse(json);
+  const after = new THREE.Box3().setFromObject(reopened);
+
+  assert.equal(part.children[0].geometry, geometry);
+  assert.ok(before.min.distanceTo(after.min) < 1e-6);
+  assert.ok(before.max.distanceTo(after.max) < 1e-6);
+});
+
+test('legacy parametric extrusions are re-centered on load', () => {
+  const shape = new THREE.Shape();
+  shape.moveTo(-4, -4); shape.lineTo(4, -4); shape.lineTo(4, 4); shape.lineTo(-4, 4); shape.closePath();
+  const part = new THREE.Group();
+  part.add(new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 7.8, bevelEnabled: false }), new THREE.MeshStandardMaterial()));
+  migrateLegacyGeometry(part, 2);
+  const bounds = new THREE.Box3().setFromObject(part);
+  assert.ok(Math.abs(bounds.min.z + 3.9) < 1e-6 && Math.abs(bounds.max.z - 3.9) < 1e-6);
 });

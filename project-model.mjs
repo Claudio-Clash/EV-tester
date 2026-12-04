@@ -8,8 +8,53 @@
 //  * Each joint stores the relative frame of part B in part A's local space, plus the
 //    connector geometry it was created with, so the link can be validated on load.
 
-export const PROJECT_VERSION = 2;
-export const SUPPORTED_VERSIONS = [1, 2];
+//  * Geometry is saved as raw vertex data. Parametric geometries (ExtrudeGeometry etc.)
+//    are re-generated from their parameters on load, which silently drops any
+//    post-construction edits such as the z-centering translate applied to every beam.
+//    Projects older than version 3 were saved that way; migrateLegacyGeometry repairs them.
+
+export const PROJECT_VERSION = 3;
+export const SUPPORTED_VERSIONS = [1, 2, 3];
+
+// Serializes a part with every mesh geometry flattened to plain buffer data.
+export function serializePartObject(part, BufferGeometry) {
+  part.updateMatrixWorld(true);
+  const swaps = [];
+  const plainBySource = new Map();
+  const userData = [];
+  part.traverse((object) => {
+    userData.push([object, object.userData]);
+    object.userData = {};
+    if (!object.isMesh || !object.geometry) return;
+    let plain = plainBySource.get(object.geometry);
+    if (!plain) {
+      plain = new BufferGeometry().copy(object.geometry);
+      plain.name = object.geometry.name;
+      plainBySource.set(object.geometry, plain);
+    }
+    swaps.push([object, object.geometry]);
+    object.geometry = plain;
+  });
+  try {
+    return part.toJSON();
+  } finally {
+    swaps.forEach(([object, geometry]) => { object.geometry = geometry; });
+    userData.forEach(([object, data]) => { object.userData = data; });
+  }
+}
+
+// Version 1/2 projects re-generated extrusions from parameters, losing the -depth/2 z shift.
+export function migrateLegacyGeometry(part, projectVersion) {
+  if (projectVersion >= 3) return;
+  const seen = new Set();
+  part.traverse((object) => {
+    const geometry = object.isMesh ? object.geometry : null;
+    if (!geometry || seen.has(geometry) || geometry.type !== 'ExtrudeGeometry') return;
+    seen.add(geometry);
+    const depth = geometry.parameters?.options?.depth;
+    if (Number.isFinite(depth)) geometry.translate(0, 0, -depth / 2);
+  });
+}
 
 const EPSILON = 1e-6;
 

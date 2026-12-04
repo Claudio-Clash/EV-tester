@@ -5,7 +5,7 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { PROJECT_VERSION, SUPPORTED_VERSIONS, applyTransform, restoreJoint, serializeJoint, serializeTransform } from './project-model.mjs';
+import { PROJECT_VERSION, SUPPORTED_VERSIONS, applyTransform, migrateLegacyGeometry, restoreJoint, serializeJoint, serializePartObject, serializeTransform } from './project-model.mjs';
 
 const PITCH = 8;
 const BEAM_THICKNESS = 7.8;
@@ -2488,20 +2488,6 @@ async function deleteProject(id) {
   await waitForTransaction(transaction);
 }
 
-function serializePartObject(part) {
-  part.updateMatrixWorld(true);
-  const originalUserData = [];
-  part.traverse((object) => {
-    originalUserData.push([object, object.userData]);
-    object.userData = {};
-  });
-  try {
-    return part.toJSON();
-  } finally {
-    originalUserData.forEach(([object, userData]) => { object.userData = userData; });
-  }
-}
-
 function createSavedProject() {
   return {
     id: currentProjectId,
@@ -2524,7 +2510,7 @@ function createSavedProject() {
         axis: anchor.axis.toArray(),
         custom: Boolean(anchor.custom),
       })),
-      object: serializePartObject(part),
+      object: serializePartObject(part, THREE.BufferGeometry),
     })),
     joints: joints.map(serializeJoint),
   };
@@ -2607,6 +2593,7 @@ function restoreProject(project) {
   for (const savedPart of project.parts) {
     if (!savedPart.object || !Array.isArray(savedPart.anchors)) throw new Error('A saved part is incomplete.');
     const part = objectLoader.parse(savedPart.object);
+    migrateLegacyGeometry(part, project.version);
     applyTransform(part, savedPart.transform);
     part.userData = {
       partId: savedPart.id,
